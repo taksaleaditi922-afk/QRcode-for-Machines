@@ -1,3 +1,4 @@
+import { seedSales } from './sales-seed.js';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import bcrypt from 'bcryptjs';
@@ -56,6 +57,7 @@ export async function connectToDatabase({ allowMemory = true } = {}) {
     await mongoose.connect(memoryUri);
     console.info('MongoDB connection failed, so the app started an in-memory MongoDB instance for local development.');
     await seedMemoryDatabase();
+    await seedSales();
     return { uri: memoryUri, memoryServer };
   }
 }

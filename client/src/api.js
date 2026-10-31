@@ -12,7 +12,7 @@ export async function request(path, options = {}) {
     throw new Error('Unable to connect. Check your connection and try again.');
   }
   const data = response.headers.get('content-type')?.includes('application/json') ? await response.json() : response;
-  if (!response.ok) throw new Error(data.message || 'Something went wrong.');
+  if (!response.ok) throw Object.assign(new Error(data.message || 'Something went wrong.'), { status: response.status });
   return data;
 }
 
@@ -76,5 +76,28 @@ export async function uploadImage(file, token) {
   }
   const data = await response.json();
   if (!response.ok) throw new Error(data.message || 'The image could not be uploaded.');
+  return data;
+}
+
+export async function uploadInvoice(file, token) {
+  if (!file || file.type !== 'application/pdf') throw new Error('Choose a PDF invoice copy.');
+  if (file.size > 10 * 1024 * 1024) throw new Error('The invoice copy must be 10 MB or smaller.');
+  const formData = new FormData();
+  formData.append('file', file);
+  let response;
+  try {
+    response = await fetch(`${API}/api/uploads/invoice`, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer '.concat(token) },
+      body: formData,
+      signal: AbortSignal.timeout(30000)
+    });
+  } catch (error) {
+    if (!navigator.onLine) throw new Error('You appear to be offline. Reconnect and try again.');
+    if (error.name === 'TimeoutError') throw new Error('The invoice upload timed out. Try again on a stronger connection.');
+    throw new Error('Unable to upload the invoice. Check your connection and try again.');
+  }
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.message || 'The invoice could not be uploaded.');
   return data;
 }

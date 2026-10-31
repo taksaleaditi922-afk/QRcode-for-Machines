@@ -1,0 +1,63 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import express from 'express';
+import mongoose from 'mongoose';
+import jwt from 'jsonwebtoken';
+import bcrypt from 'bcryptjs';
+import { MongoMemoryServer } from 'mongodb-memory-server';
+import qrRouter from '../src/qr/qr-routes.js';
+import { createScanRouter } from '../src/qr/qr-scan-routes.js';
+import legacyRouter from '../src/routes.js';
+import { User, Engineer, Customer, Machine, Installation, Ticket, OtpChallenge } from '../src/models.js';
+import { QrCode } from '../src/qr/qr-model.js';
+import { config } from '../src/config.js';
+test('role-aware scanning and bound OTP prevent anonymous leaks, cross-customer access and legacy token bypass', { timeout: 120000 }, async()=>{
+ const mongo=await MongoMemoryServer.create();let server;const notificationEmails=config.backOfficeEmails;config.backOfficeEmails=[];
+ try {
+  await mongoose.connect(mongo.getUri());await QrCode.init();
+  const admin=await User.create({name:'Admin',email:'scanadmin@test.invalid',role:'admin',passwordHash:'fixture'});const sales=await User.create({name:'Sales',email:'scansales@test.invalid',role:'sales',passwordHash:'fixture'});
+  const eng=await Engineer.create({name:'Engineer',mobile:'9000000001',active:true});const engineer={id:eng.id,role:'engineer'};
+  const machine=await Machine.create({machineCode:'SCANTEST001',status:'registered',productType:'Lift',model:'HL4',serialNumber:'S1'});const otherMachine=await Machine.create({machineCode:'SCANTEST002',status:'registered',productType:'Other private machine',serialNumber:'S2'});
+  const customer=await Customer.create({name:'Own Workshop',mobile:'9000000010',address:'Own workshop road',machine:machine._id,serialNumber:'S1'});const other=await Customer.create({name:'Other Private Customer',mobile:'9000000020',address:'Other private address',machine:otherMachine._id,serialNumber:'S2'});
+  await Installation.create({machine:machine._id,engineer:eng._id,engineerName:eng.name,installationDate:new Date(),siteAddress:'Own workshop road',customerName:customer.name,customerMobile:customer.mobile,serialNumber:'S1',productType:'Lift'});
+  await Ticket.create({ticketNumber:'OWN-TICKET',machine:machine._id,customer:customer._id,issueCategory:'Noise',description:'Own service request',resolutionNotes:'Staff-only resolution note'});await Ticket.create({ticketNumber:'OTHER-PRIVATE-TICKET',machine:otherMachine._id,customer:other._id,issueCategory:'Noise',description:'Private other service'});
+  const code='QR-'+'A'.repeat(24),otherCode='QR-'+'B'.repeat(24),unusedCode='QR-'+'C'.repeat(24);
+  await QrCode.create([{code,batchId:'test',status:'assigned',customerType:'registered',customerId:customer._id,customerKey:'registered:'+customer.id},{code:otherCode,batchId:'test',status:'assigned',customerType:'registered',customerId:other._id,customerKey:'registered:'+other.id},{code:unusedCode,batchId:'test'}]);
+  const otpHash=await bcrypt.hash('123456',10);const deliveries=[];
+  const scan=createScanRouter({createChallenge:async(mobile,purpose)=>{deliveries.push({mobile,purpose});await OtpChallenge.deleteMany({mobile,purpose});await OtpChallenge.create({mobile,purpose,codeHash:otpHash,expiresAt:new Date(Date.now()+300000)});return{developmentCode:'123456'};}});
+  const app=express();app.use(express.json());app.use('/scan',scan);app.use('/qr',qrRouter);app.use(legacyRouter);app.use((e,_req,res,_next)=>res.status(e.status||500).json({message:e.message}));server=await new Promise(r=>{const s=app.listen(0,'127.0.0.1',()=>r(s));});
+  async function call(actor,path,method='GET',body){const token=typeof actor==='string'?actor:actor?jwt.sign({id:actor.id,role:actor.role},config.jwtSecret):null;const response=await fetch(`http://127.0.0.1:${server.address().port}${path}`,{method,headers:{'Content-Type':'application/json',...(token?{Authorization:`Bearer ${token}`}:{})},body:body?JSON.stringify(body):undefined});return{status:response.status,data:await response.json()};}
+  assert.equal((await call(null,'/qr/'+code+'/scan')).status,401);assert.equal((await call(null,'/machines/lookup/'+machine.machineCode)).status,401);
+  const staff=await call(sales,'/qr/'+code+'/scan');assert.equal(staff.status,200);assert.equal(staff.data.customer.name,customer.name);assert.equal(staff.data.products[0].serialNumber,'S1');assert.equal(staff.data.installations.length,1);assert.equal(staff.data.serviceHistory[0].ticketNumber,'OWN-TICKET');assert.equal(staff.data.payment.status,'not_tracked');assert.ok(!JSON.stringify(staff.data).includes('Other Private'));
+  assert.equal((await call(engineer,'/qr/'+unusedCode+'/scan')).data.canLink,true);assert.equal((await call(sales,'/qr/'+unusedCode+'/scan')).data.canLink,false);
+  const denied=await call(null,'/scan/otp','POST',{code,mobile:'9000000999'});assert.equal(denied.status,200);assert.equal(deliveries.length,0);assert.ok(!JSON.stringify(denied.data).includes(customer.name));
+  const sent=await call(null,'/scan/otp','POST',{code,mobile:customer.mobile});assert.equal(sent.status,200);assert.equal(deliveries.length,1);
+  const verified=await call(null,'/scan/verify','POST',{code,mobile:customer.mobile,otp:'123456'});assert.equal(verified.status,200);const token=verified.data.token;
+  assert.equal((await call(null,'/scan/verify','POST',{code,mobile:customer.mobile,otp:'123456'})).status,401);
+  const own=await call(token,'/scan/'+code+'/me');assert.equal(own.status,200);assert.equal(own.data.customer.name,customer.name);assert.ok(!('ownerName' in own.data.customer));assert.equal(own.data.payment.recordedInvoices.length,0);assert.ok(!('resolutionNotes' in own.data.serviceHistory[0]));
+  assert.equal((await call(token,'/scan/'+otherCode+'/me')).status,403);assert.equal((await call(token,'/qr/'+otherCode+'/scan')).status,403);
+  const unsafeLegacy=jwt.sign({role:'machine-customer',machine:machine.id},config.jwtSecret);
+  assert.equal((await call(unsafeLegacy,'/tickets/mine')).status,401);assert.equal((await call(unsafeLegacy,'/machines/lookup/'+machine.machineCode)).status,401);
+  const legacyBody={code:machine.machineCode,mobile:customer.mobile,legacy:true};assert.equal((await call(null,'/scan/otp','POST',legacyBody)).status,200);const legacyVerified=await call(null,'/scan/verify','POST',{...legacyBody,otp:'123456'});assert.equal(legacyVerified.status,200);
+  const legacyToken=legacyVerified.data.token;const lookup=await call(legacyToken,'/machines/lookup/'+machine.machineCode);assert.equal(lookup.status,200);assert.ok(!('customerToken' in lookup.data));assert.equal(lookup.data.customer.name,customer.name);
+  assert.equal((await call(legacyToken,'/machines/lookup/'+otherMachine.machineCode)).status,403);assert.equal((await call(legacyToken,'/tickets/mine')).data.items.length,1);assert.equal((await call(legacyToken,'/tickets','POST',{machineId:otherMachine.id,issueCategory:'Noise',description:'Cross customer attack'})).status,403);
+  assert.equal((await call(null,'/customers/register','POST',{})).status,401);assert.equal((await call(admin,'/machines/lookup/'+machine.machineCode)).data.details.serviceHistory.length,1);
+  const enrolledMachine=await Machine.create({machineCode:'SCANTEST003',status:'installed',productType:'Balancer',serialNumber:'S3'});await Installation.create({machine:enrolledMachine._id,engineer:eng._id,installationDate:new Date(),siteAddress:'Third workshop',customerName:'New Customer',customerMobile:'9000000030',serialNumber:'S3',productType:'Balancer'});
+  const enroll={code:enrolledMachine.machineCode,mobile:'9000000030',legacy:true};await call(null,'/scan/otp','POST',enroll);const enrollment=await call(null,'/scan/verify','POST',{...enroll,otp:'123456'});assert.equal(enrollment.data.role,'machine-enrollment');
+  const registration={machineCode:enrolledMachine.machineCode,mobile:'9000000030',name:'New Verified Customer',serialNumber:'S3'};
+  assert.equal((await call(enrollment.data.token,'/customers/register','POST',{...registration,mobile:'9000000099'})).status,403);
+  const registered=await call(enrollment.data.token,'/customers/register','POST',registration);assert.equal(registered.status,201);assert.equal(jwt.verify(registered.data.customerToken,config.jwtSecret).identityVerified,'otp');
+  await QrCode.updateOne({code},{$inc:{version:1},$set:{customerId:other._id,customerKey:'registered:'+other.id+'-test'}});assert.equal((await call(token,'/scan/'+code+'/me')).status,403);
+  await Customer.updateOne({_id:customer.id},{mobile:'9000000077'});assert.equal((await call(legacyToken,'/tickets/mine')).status,403);
+  // Exercise real expiry, attempt count and single-use verification on the unchanged second QR.
+  const purpose=`scan:qr:${otherCode}:${other.id}:0`;const otpBody={code:otherCode,mobile:other.mobile,otp:'123456'};
+  await OtpChallenge.create({mobile:other.mobile,purpose,codeHash:otpHash,expiresAt:new Date(Date.now()-1000)});assert.equal((await call(null,'/scan/verify','POST',otpBody)).status,401);await OtpChallenge.deleteMany({purpose});
+  await OtpChallenge.create({mobile:other.mobile,purpose,codeHash:otpHash,expiresAt:new Date(Date.now()+300000)});
+  for(let i=0;i<5;i++)assert.equal((await call(null,'/scan/verify','POST',{...otpBody,otp:'000000'})).status,401);assert.equal((await call(null,'/scan/verify','POST',otpBody)).status,401);
+  await OtpChallenge.deleteMany({purpose});await OtpChallenge.create({mobile:other.mobile,purpose,codeHash:otpHash,expiresAt:new Date(Date.now()+300000)});
+  const concurrent=await Promise.all([call(null,'/scan/verify','POST',otpBody),call(null,'/scan/verify','POST',otpBody)]);assert.deepEqual(concurrent.map(r=>r.status).sort(),[200,401]);
+  const otherToken=concurrent.find(r=>r.status===200).data.token;await Customer.updateOne({_id:other.id},{mobile:'9000000088'});assert.equal((await call(otherToken,'/scan/'+otherCode+'/me')).status,403);
+  assert.equal((await call(null,'/scan/otp','POST',{code,mobile:'9000000999'})).status,200);assert.equal((await call(null,'/scan/otp','POST',{code,mobile:'9000000999'})).status,429);
+  await call(null,'/scan/verify','POST',otpBody);await call(null,'/scan/verify','POST',otpBody);assert.equal((await call(null,'/scan/verify','POST',otpBody)).status,429);
+ }finally{config.backOfficeEmails=notificationEmails;if(server)await new Promise(r=>server.close(r));await mongoose.disconnect();await mongo.stop();}
+});

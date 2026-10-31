@@ -1,0 +1,23 @@
+import { Router } from 'express';
+import rateLimit from 'express-rate-limit';
+import { authenticate, asyncHandler } from '../middleware.js';
+import { User, Engineer } from '../models.js';
+import * as controller from './qr-controller.js';
+const router = Router();
+router.use(authenticate, asyncHandler(async(req, res, next) => {
+  const engineer = req.user.role === 'engineer';
+  const person = engineer ? await Engineer.findOne({ _id: req.user.id, active: true }) : await User.findById(req.user.id);
+  const role = engineer ? 'engineer' : person?.role;
+  if (!person || !['admin', 'engineer', 'sales'].includes(role)) return res.status(403).json({ message: 'QR access requires an active admin, engineer or salesperson account.' });
+  req.qrUser = { id: person.id, name: person.name, role }; next();
+}));
+const roles = (...allowed) => (req, res, next) => allowed.includes(req.qrUser.role) ? next() : res.status(403).json({ message: 'You do not have permission for this QR action.' });
+router.post('/batches', roles('admin'), asyncHandler(controller.generate));
+router.get('/', roles('admin'), asyncHandler(controller.list));
+router.get('/customer', asyncHandler(controller.current));
+router.get('/:code/scan', asyncHandler(controller.scan));
+router.get('/:code/image', roles('admin'), asyncHandler(controller.image));
+router.get('/:code', asyncHandler(controller.lookup));
+router.post('/:code/link', roles('engineer'), rateLimit({ windowMs: 60000, limit: 30 }), asyncHandler(controller.link));
+router.post('/:code/:action', roles('admin'), asyncHandler(controller.change));
+export default router;

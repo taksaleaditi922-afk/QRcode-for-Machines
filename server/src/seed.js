@@ -1,3 +1,4 @@
+import { seedSales } from './sales-seed.js';
 import bcrypt from 'bcryptjs';
 import { config } from './config.js';
 import { connectToDatabase, disconnectDatabase } from './db.js';
@@ -21,5 +22,6 @@ if (await Machine.countDocuments() === 0) {
     { machineCode: 'NEXUS002ABC', qrUrl: `${config.publicUrl}/m/NEXUS002ABC`, status: 'generated', productType: 'Wheel Aligner', model: 'WA-200' }
   ]);
 }
-console.info(`Seed complete. Admin login: ${email}. Engineer OTP in development: 123456.`);
+console.info(`Seed complete. Admin login: ${email}. Sign in as admin to set a password for the seeded engineer.`);
+await seedSales();
 await disconnectDatabase();

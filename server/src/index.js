@@ -1,3 +1,13 @@
+import paymentRouter, { paymentWebhook } from './payment-routes.js';
+import { PaymentSale, Payment } from './payment-models.js';
+import { backfillCustomerGPS } from './customer-location-backfill.js';
+import { Customer } from './models.js';
+import { SalesCustomer } from './sales-models.js';
+import nearbyRouter from './nearby-routes.js';
+import scanRouter from './qr/qr-scan-routes.js';
+import qrRouter from './qr/qr-routes.js';
+import financeRouter from './finance-routes.js';
+import fieldRouter from './field-routes.js';
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
@@ -8,12 +18,14 @@ import { fileURLToPath } from 'node:url';
 import { config } from './config.js';
 import { connectToDatabase } from './db.js';
 import router from './routes.js';
+import salesRouter from './sales-routes.js';
 
 const app = express();
 app.set('trust proxy', 1);
 app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
 app.use(cors({ origin: config.clientUrl.split(',').map((url) => url.trim()), credentials: true }));
 app.use(compression());
+app.post('/api/webhooks/payment', express.raw({ type: 'application/json', limit: '1mb' }), paymentWebhook);
 app.use(express.json({ limit: '1mb' }));
 app.use('/uploads', express.static(fileURLToPath(new URL('../uploads', import.meta.url)), { maxAge: '7d', immutable: true, dotfiles: 'deny' }));
 app.use((req, res, next) => {
@@ -23,20 +35,30 @@ app.use((req, res, next) => {
 });
 app.get('/api/health', (_req, res) => res.json({ status: 'ok', database: mongoose.connection.readyState === 1 ? 'connected' : 'disconnected' }));
 app.use('/api', rateLimit({ windowMs: 15 * 60 * 1000, limit: 300, standardHeaders: true, legacyHeaders: false }));
-app.use('/api/auth/engineer/otp', rateLimit({ windowMs: 15 * 60 * 1000, limit: 5, standardHeaders: true, legacyHeaders: false }));
+app.use('/api/auth/engineer/login', rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false }));
 app.use('/api/auth/customer/otp', rateLimit({ windowMs: 15 * 60 * 1000, limit: 5, standardHeaders: true, legacyHeaders: false }));
 app.use('/api/auth/customer/access/otp', rateLimit({ windowMs: 15 * 60 * 1000, limit: 5, standardHeaders: true, legacyHeaders: false }));
 app.use('/api/tickets', rateLimit({ windowMs: 15 * 60 * 1000, limit: 20, standardHeaders: true, legacyHeaders: false }));
+app.use('/api/auth/sales/login', rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false }));
+app.use('/api/scan', scanRouter);
+app.use('/api/customer-qr', qrRouter);
+app.use('/api/finance', financeRouter);
+app.use('/api', paymentRouter);
+app.use('/api', nearbyRouter);
+app.use('/api', fieldRouter);
+app.use('/api/sales', salesRouter);
 app.use('/api', router);
 app.use((req, res) => res.status(404).json({ message: 'The requested API route was not found.' }));
 app.use((error, _req, res, _next) => {
   console.error(JSON.stringify({ level: 'error', message: error.message, name: error.name }));
-  if (error.code === 'LIMIT_FILE_SIZE') return res.status(413).json({ message: 'The image is too large. Choose an image under 5 MB.' });
-  if (error.code === 'LIMIT_UNEXPECTED_FILE') return res.status(400).json({ message: 'Upload one image at a time.' });
+  if (error.code === 'LIMIT_FILE_SIZE') return res.status(413).json({ message: 'The uploaded file exceeds its size limit.' });
+  if (error.code === 'LIMIT_UNEXPECTED_FILE') return res.status(400).json({ message: 'Upload one supported file at a time.' });
   if (error.code === 11000) return res.status(409).json({ message: 'This record already exists.' });
   if (error.name === 'ValidationError') return res.status(422).json({ message: error.message });
   res.status(error.status || 500).json({ message: process.env.NODE_ENV === 'production' ? 'Something went wrong. Please try again.' : error.message });
 });
 
 await connectToDatabase();
+await Promise.all([Customer.init(), SalesCustomer.init(), PaymentSale.init(), Payment.init()]);
+await backfillCustomerGPS();
 app.listen(config.port, () => console.info(`${config.companyName} API listening on port ${config.port}`));

@@ -5,6 +5,10 @@ import { fileURLToPath } from 'node:url';
 dotenv.config({ path: resolve(dirname(fileURLToPath(import.meta.url)), '../../.env') });
 
 export const config = {
+  razorpayKeyId: process.env.RAZORPAY_KEY_ID || '',
+  razorpayKeySecret: process.env.RAZORPAY_KEY_SECRET || '',
+  razorpayWebhookSecret: process.env.RAZORPAY_WEBHOOK_SECRET || '',
+  googleMapsKey: process.env.GOOGLE_MAPS_API_KEY || '',
   companyName: process.env.COMPANY_NAME || 'Ve R Mobility Solutions',
   port: Number(process.env.PORT || 4001),
   mongoUri: process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/qr-machine-care',

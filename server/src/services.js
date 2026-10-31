@@ -9,41 +9,40 @@ export async function createOtpChallenge(mobile, purpose) {
   const codeHash = await bcrypt.hash(code, 10);
   await OtpChallenge.deleteMany({ mobile, purpose });
   await OtpChallenge.create({ mobile, purpose, codeHash, expiresAt: new Date(Date.now() + 5 * 60 * 1000) });
-  if (process.env.NODE_ENV !== 'production') return { developmentCode: code };
+  const hasMsg91 = process.env.MSG91_AUTH_KEY && process.env.MSG91_TEMPLATE_ID;
+  const hasTwilio = process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN && process.env.TWILIO_FROM;
+  if (!hasMsg91 && !hasTwilio) {
+    if (process.env.NODE_ENV !== 'production') return { developmentCode: code };
+    throw new Error('Configure MSG91 or Twilio to send verification codes in production.');
+  }
+
   const message = `Your ${config.companyName} verification code is ${code}. It expires in 5 minutes.`;
-  if (process.env.MSG91_AUTH_KEY && process.env.MSG91_TEMPLATE_ID) {
+  const normalizedMobile = /^\d{10}$/.test(mobile) ? `91${mobile}` : mobile;
+  if (hasMsg91) {
     const response = await fetch('https://control.msg91.com/api/v5/flow/', {
       method: 'POST',
       headers: { authkey: process.env.MSG91_AUTH_KEY, 'content-type': 'application/json' },
-      body: JSON.stringify({ template_id: process.env.MSG91_TEMPLATE_ID, recipients: [{ mobiles: mobile, OTP: code }] })
+      body: JSON.stringify({ template_id: process.env.MSG91_TEMPLATE_ID, recipients: [{ mobiles: normalizedMobile, OTP: code }] })
     });
     if (!response.ok) throw new Error('The OTP provider could not send the verification code.');
-  } else if (process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN && process.env.TWILIO_FROM) {
-    const payload = new URLSearchParams({ To: `+${mobile}`, From: process.env.TWILIO_FROM, Body: message });
+  } else if (hasTwilio) {
+    const payload = new URLSearchParams({ To: `+${normalizedMobile}`, From: process.env.TWILIO_FROM, Body: message });
     const response = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${process.env.TWILIO_ACCOUNT_SID}/Messages.json`, {
       method: 'POST',
       headers: { Authorization: `Basic ${Buffer.from(`${process.env.TWILIO_ACCOUNT_SID}:${process.env.TWILIO_AUTH_TOKEN}`).toString('base64')}`, 'content-type': 'application/x-www-form-urlencoded' },
       body: payload
     });
     if (!response.ok) throw new Error('The OTP provider could not send the verification code.');
-  } else {
-    throw new Error('Configure MSG91 or Twilio to send verification codes in production.');
   }
   return {};
 }
 
 export async function verifyOtpChallenge(mobile, purpose, code) {
-  const challenge = await OtpChallenge.findOne({ mobile, purpose, expiresAt: { $gt: new Date() } });
-  if (!challenge || challenge.attempts >= 5) return false;
-  if (!(await bcrypt.compare(code, challenge.codeHash))) {
-    challenge.attempts += 1;
-    await challenge.save();
-    return false;
-  }
-  await challenge.deleteOne();
-  return true;
+  const challenge = await OtpChallenge.findOneAndUpdate({ mobile, purpose, expiresAt: { $gt: new Date() }, attempts: { $lt: 5 } }, { $inc: { attempts: 1 } }, { new: true, sort: { expiresAt: -1 } });
+  if (!challenge || !(await bcrypt.compare(code, challenge.codeHash))) return false;
+  const consumed = await OtpChallenge.deleteOne({ _id: challenge._id, expiresAt: { $gt: new Date() } });
+  return consumed.deletedCount === 1;
 }
-
 export async function notifyBackOffice(subject, message) {
   if (!config.backOfficeEmails.length) {
     console.info(JSON.stringify({ level: 'info', event: 'notification', subject, message }));

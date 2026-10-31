@@ -1,0 +1,93 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import express from 'express';
+import mongoose from 'mongoose';
+import jwt from 'jsonwebtoken';
+import { MongoMemoryReplSet } from 'mongodb-memory-server';
+import salesRouter from '../src/sales-routes.js';
+import fieldRouter from '../src/field-routes.js';
+import authRouter from '../src/routes.js';
+import { config } from '../src/config.js';
+import { User, Machine, Engineer, Customer } from '../src/models.js';
+import { Product, Quotation, SalesOrder } from '../src/sales-models.js';
+test('separate sales login, shared directory, audited edits, read-only quotations and admin handoff', { timeout: 120000 }, async () => {
+  const mongo = await MongoMemoryReplSet.create({ replSet: { count: 1 } }); let server;
+  try {
+    await mongoose.connect(mongo.getUri()); await Promise.all([Quotation.init(), SalesOrder.init(), Machine.init()]);
+    const passwordHash = await User.hashPassword('FieldPassword123!');
+    const admin = await User.create({ name: 'Admin', email: 'admin@test.invalid', role: 'admin', passwordHash });
+    const sales = await User.create({ name: 'Sales One', email: 'sales@test.invalid', role: 'sales', passwordHash });
+    const other = await User.create({ name: 'Sales Two', email: 'other@test.invalid', role: 'sales', passwordHash });
+    const service = await User.create({ name: 'Service', email: 'service@test.invalid', role: 'service', passwordHash });
+    const engineerDoc = await Engineer.create({ name: 'Engineer One', mobile: '9000000001', active: true });
+    const engineer = { id: engineerDoc.id, role: 'engineer' };
+    const app = express(); app.use(express.json()); app.use(fieldRouter); app.use('/sales', salesRouter); app.use(authRouter); app.use((err, _req, res, _next) => res.status(err.status || 500).json({ message: err.message }));
+    server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+    const call = async (user, path, method = 'GET', body) => {
+      const response = await fetch(`http://127.0.0.1:${server.address().port}${path}`, { method, headers: { 'Content-Type': 'application/json', ...(user ? { Authorization: `Bearer ${jwt.sign({ id: user.id, role: user.role }, config.jwtSecret)}` } : {}) }, body: body ? JSON.stringify(body) : undefined });
+      return { status: response.status, data: await response.json() };
+    };
+    assert.equal((await call(null, '/auth/sales/login', 'POST', { email: sales.email, password: 'wrong' })).status, 401);
+    const login = await call(null, '/auth/sales/login', 'POST', { email: sales.email, password: 'FieldPassword123!' }); assert.equal(login.status, 200); assert.equal(jwt.verify(login.data.token, config.jwtSecret).role, 'sales');
+    assert.equal((await call(null, '/auth/sales/login', 'POST', { email: admin.email, password: 'FieldPassword123!' })).status, 401);
+    assert.equal((await call(null, '/auth/login', 'POST', { email: sales.email, password: 'FieldPassword123!' })).status, 403);
+    assert.equal((await call(null, '/field/customers')).status, 401); assert.equal((await call(service, '/field/customers')).status, 200);
+    const c = await call(admin, '/sales/customers', 'POST', { name: 'Phone workshop', mobile: '9000000000', address: 'Test workshop address', source: 'Phone', grade: 'C', creditDays: 30, creditLimit: 1000 }); assert.equal(c.status, 201);
+    const registeredMachine = await Machine.create({ machineCode: 'REGISTERED-TEST', status: 'registered' });
+    const registered = await Customer.create({ name: 'Existing registered customer', mobile: '9000000002', address: 'Registered workshop road', machine: registeredMachine._id, serialNumber: 'SERIAL-1' });
+    for (const person of [sales, other, engineer, service]) {
+      const directory = await call(person, '/field/customers'); assert.equal(directory.status, 200); assert.equal(directory.data.items.length, 2);
+      assert.ok(directory.data.items.every(i => !('changeHistory' in i))); assert.ok(directory.data.items.some(i => i.name === 'Existing registered customer'));
+    }
+    const edit = { ...c.data, name: 'Updated workshop', version: 1, grade: 'A', creditLimit: 999999 };
+    assert.equal((await call(engineer, `/field/customers/crm/${c.data._id}`, 'PATCH', edit)).status, 403);
+    assert.equal((await call(service, `/field/customers/crm/${c.data._id}`, 'PATCH', edit)).status, 403);
+    const edited = await call(sales, `/field/customers/crm/${c.data._id}`, 'PATCH', edit); assert.equal(edited.status, 200); assert.equal(edited.data.grade, 'C'); assert.equal(edited.data.creditLimit, 1000);
+    assert.equal((await call(other, `/field/customers/crm/${c.data._id}`, 'PATCH', edit)).status, 409);
+    assert.equal((await call(sales, `/field/customers/crm/${c.data._id}/history`)).status, 403);
+    const history = await call(admin, `/field/customers/crm/${c.data._id}/history`); assert.equal(history.data.items[0].actorName, sales.name); assert.equal(history.data.items[0].changes.name.before, 'Phone workshop'); assert.equal(history.data.items[0].changes.name.after, 'Updated workshop'); assert.ok(history.data.items[0].at);
+    const regEdit = await call(other, `/field/customers/registered/${registered.id}`, 'PATCH', { name: 'Updated registered', mobile: '9000000002', address: 'New registered workshop address', version: 0 }); assert.equal(regEdit.status, 200);
+    assert.equal((await call(admin, `/field/customers/registered/${registered.id}/history`)).data.items[0].actorName, other.name);
+    assert.equal((await call(engineer, '/field/customers')).data.items.find(i => i._id === registered.id).name, 'Updated registered');
+    const product = await Product.create({ name: 'Lift', make: 'VR1', model: 'L4', price: 100, stock: 2, tax: 18 });
+    const payload = { clientId: 'ba48b9b2-913d-4c8b-8341-576422ba48e5', customer: c.data._id, items: [{ product: product.id, quantity: 2, discount: 0, unitPrice: 1 }], validUntil: new Date(Date.now() + 86400000).toISOString(), terms: 'Test terms' };
+    assert.equal((await call(sales, '/sales/quotations', 'POST', payload)).status, 403);
+    let q = await call(admin, '/sales/quotations', 'POST', payload); assert.equal(q.status, 201); assert.equal(q.data.totals.total, 23600); assert.equal(q.data.customerSnapshot.name, 'Updated workshop');
+    assert.equal((await call(admin, '/sales/quotations', 'POST', payload)).data._id, q.data._id);
+    for (const person of [sales, other]) {
+      const quotes = await call(person, '/field/quotations'); assert.equal(quotes.status, 200); assert.equal(quotes.data.items[0]._id, q.data._id);
+      assert.equal((await call(person, `/sales/quotations/${q.data._id}/status`, 'PATCH', { status: 'Sent', version: 1 })).status, 403);
+      assert.equal((await call(person, `/sales/quotations/${q.data._id}/order`, 'POST')).status, 403);
+      assert.equal((await call(person, `/sales/quotations/${q.data._id}/approve`, 'POST')).status, 403);
+      assert.equal((await call(person, '/installations', 'POST', {})).status, 403);
+      assert.equal((await call(person, '/sales/products')).status, 403); assert.equal((await call(person, '/sales/orders')).status, 403);
+    }
+    assert.equal((await call(engineer, '/field/quotations')).status, 403);
+    assert.equal((await call(admin, `/sales/quotations/${q.data._id}/status`, 'PATCH', { status: 'Accepted', version: 1 })).status, 422);
+    q = await call(admin, `/sales/quotations/${q.data._id}/status`, 'PATCH', { status: 'Sent', version: 1 }); assert.equal(q.status, 200);
+    assert.equal((await call(admin, `/sales/quotations/${q.data._id}/status`, 'PATCH', { status: 'Accepted', version: 1 })).status, 409);
+    q = await call(admin, `/sales/quotations/${q.data._id}/status`, 'PATCH', { status: 'Accepted', version: 2 }); assert.equal(q.status, 200);
+    assert.equal((await call(admin, `/sales/quotations/${q.data._id}/order`, 'POST')).status, 403);
+    assert.equal((await Product.findById(product.id)).stock, 2);
+    assert.equal((await call(admin, `/sales/quotations/${q.data._id}/approve`, 'POST')).status, 200);
+    const order = await call(admin, `/sales/quotations/${q.data._id}/order`, 'POST'); assert.equal(order.status, 201); assert.equal(order.data.machines.length, 2);
+    assert.equal((await call(admin, `/sales/quotations/${q.data._id}/order`, 'POST')).data._id, order.data._id);
+    assert.equal((await Product.findById(product.id)).stock, 0); assert.equal(await Machine.countDocuments(), 3);
+    const machine = await Machine.findById(order.data.machines[0]); assert.equal(String(machine.salesperson), admin.id); assert.equal(String(machine.salesCustomer), c.data._id);
+    const crmDelete = `/field/customers/crm/${c.data._id}`;
+    for (const person of [sales, service, engineer]) assert.equal((await call(person, crmDelete, 'DELETE', { version: edited.data.version })).status, 403);
+    assert.equal((await call(admin, crmDelete, 'DELETE', { version: 1 })).status, 409);
+    assert.equal((await call(admin, crmDelete, 'DELETE', { version: edited.data.version })).status, 200);
+    assert.equal((await call(admin, crmDelete, 'DELETE', { version: edited.data.version })).status, 404);
+    const activeDirectory = await call(sales, '/field/customers'); assert.ok(!activeDirectory.data.items.some(item => item._id === c.data._id));
+    assert.equal((await call(admin, `/field/customers/crm/${c.data._id}/history`)).data.items[0].actorName, admin.name);
+    assert.ok((await call(admin, `/field/customers/crm/${c.data._id}/history`)).data.items[0].changes.deletedAt);
+    assert.equal(await Machine.countDocuments(), 3); assert.equal(await SalesOrder.countDocuments(), 1); assert.equal(await Quotation.countDocuments(), 1);
+    assert.equal((await call(admin, `/field/customers/registered/${registered.id}`, 'DELETE', { version: regEdit.data.version })).status, 200);
+    assert.equal((await call(engineer, '/field/customers')).data.items.length, 0);
+    assert.ok((await Customer.findById(registered.id)).deletedAt);
+    assert.equal((await Machine.findById(registeredMachine.id)).status, 'registered');
+    await Engineer.updateOne({ _id: engineer.id }, { active: false }); assert.equal((await call(engineer, '/field/customers')).status, 403);
+    await User.updateOne({ _id: sales.id }, { role: 'service' }); assert.equal((await call(sales, '/field/customers')).status, 200); assert.equal((await call(sales, '/field/quotations')).status, 403);
+  } finally { if (server) await new Promise(resolve => server.close(resolve)); await mongoose.disconnect(); await mongo.stop(); }
+});

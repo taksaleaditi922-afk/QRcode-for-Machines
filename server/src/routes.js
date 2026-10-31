@@ -1,5 +1,8 @@
+import { SalesCustomer } from './sales-models.js';
+import { verifiedMachineSession, phoneHash, phoneKey, customerDetails } from './qr/scan-service.js';
+import { deleteCustomer } from './customer-delete.js';
 import { Router } from 'express';
-import { body, param } from 'express-validator';
+import { body, param, query } from 'express-validator';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import QRCode from 'qrcode';
@@ -22,6 +25,11 @@ const publicLink = (machineCode) => `${config.publicUrl}/m/${machineCode}`;
 const tokenFor = (payload, expiresIn = '8h') => jwt.sign(payload, config.jwtSecret, { expiresIn });
 const cleanCode = () => randomBytes(8).toString('hex').toUpperCase();
 const searchRegex = (value) => new RegExp(String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+const engineerMobileVariants = (value) => {
+  const digits = String(value).replace(/\D/g, '');
+  const national = digits.length === 12 && digits.startsWith('91') ? digits.slice(2) : digits;
+  return national === digits ? [national, ...(national.length === 10 ? [`91${national}`] : [])] : [national, digits];
+};
 async function relatedSearchIds(expression) {
   const [machines, customers] = await Promise.all([
     Machine.distinct('_id', { machineCode: expression }),
@@ -38,6 +46,39 @@ const formatIST = (value) => value ? new Intl.DateTimeFormat('en-IN', {
   minute: '2-digit',
   hour12: false
 }).format(new Date(value)) : '';
+const isValidDateKey = (value) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [year, month, day] = value.split('-').map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+};
+const istDateKey = (date) => new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Kolkata',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit'
+}).format(date);
+function dashboardDateKeys(from, to) {
+  const first = new Date(`${from}T00:00:00+05:30`);
+  const last = new Date(`${to}T00:00:00+05:30`);
+  const bucket = (last.getTime() - first.getTime()) / (24 * 60 * 60 * 1000) > 62 ? 'month' : 'day';
+  const keys = [];
+  if (bucket === 'month') {
+    const [year, month] = from.split('-').map(Number);
+    const [lastYear, lastMonth] = to.split('-').map(Number);
+    const cursor = new Date(Date.UTC(year, month - 1, 1));
+    const end = new Date(Date.UTC(lastYear, lastMonth, 1));
+    while (cursor < end) {
+      keys.push(cursor.toISOString().slice(0, 7));
+      cursor.setUTCMonth(cursor.getUTCMonth() + 1);
+    }
+  } else {
+    for (let cursor = first; cursor <= last; cursor = new Date(cursor.getTime() + 24 * 60 * 60 * 1000)) {
+      keys.push(istDateKey(cursor));
+    }
+  }
+  return { bucket, keys, start: first, end: new Date(last.getTime() + 24 * 60 * 60 * 1000) };
+}
 const checklistDefaults = ['Machine mounted securely', 'Electrical connections checked', 'Safety guards verified', 'Test run completed'];
 const uploadDir = join(dirname(fileURLToPath(import.meta.url)), '../uploads');
 mkdirSync(uploadDir, { recursive: true });
@@ -50,20 +91,22 @@ const imageUpload = multer({
   limits: { fileSize: 5 * 1024 * 1024, files: 1 },
   fileFilter: (_req, file, callback) => callback(null, Boolean(imageExtensions[file.mimetype]))
 });
+const invoiceUpload = multer({
+  storage: multer.diskStorage({
+    destination: uploadDir,
+    filename: (_req, _file, callback) => callback(null, `${randomBytes(16).toString('hex')}.pdf`)
+  }),
+  limits: { fileSize: 10 * 1024 * 1024, files: 1 },
+  fileFilter: (_req, file, callback) => callback(null, file.mimetype === 'application/pdf')
+});
 
 function allowImageUpload(req, res, next) {
-  try {
-    const token = req.headers.authorization?.replace(/^Bearer\s+/i, '');
-    const payload = jwt.verify(token || '', config.jwtSecret);
-    if (!['admin', 'service', 'engineer', 'machine-customer'].includes(payload.role)) {
-      return res.status(403).json({ message: 'You do not have permission to upload photos.' });
-    }
+  authenticate(req, res, () => {
+    if (!['admin', 'service', 'engineer', 'machine-customer'].includes(req.user.role)) return res.status(403).json({ message: 'You do not have permission to upload photos.' });
+    if (req.user.role === 'machine-customer') return verifiedMachineSession(req.user).then(() => next()).catch(next);
     next();
-  } catch {
-    return res.status(401).json({ message: 'Sign in or register this machine before uploading photos.' });
-  }
+  });
 }
-
 router.post('/uploads', allowImageUpload, imageUpload.single('file'), asyncHandler(async (req, res) => {
   if (!req.file) return res.status(422).json({ message: 'Choose a JPEG, PNG, or WebP image to upload.' });
   const content = await readFile(req.file.path);
@@ -79,26 +122,32 @@ router.post('/uploads', allowImageUpload, imageUpload.single('file'), asyncHandl
   res.status(201).json({ filename: req.file.filename, url: `/uploads/${req.file.filename}` });
 }));
 
+router.post('/uploads/invoice', authenticate, allowRoles('admin', 'service', 'engineer'), invoiceUpload.single('file'), asyncHandler(async (req, res) => {
+  if (!req.file) return res.status(422).json({ message: 'Choose a PDF invoice copy to upload.' });
+  const content = await readFile(req.file.path);
+  if (!content.subarray(0, 5).equals(Buffer.from('%PDF-'))) {
+    await unlink(req.file.path);
+    return res.status(422).json({ message: 'The uploaded file is not a valid PDF.' });
+  }
+  res.status(201).json({ filename: req.file.filename, url: `/uploads/${req.file.filename}` });
+}));
+
 router.post('/auth/login', [body('email').isEmail().normalizeEmail(), body('password').isLength({ min: 1 }), validate], asyncHandler(async (req, res) => {
   const user = await User.findOne({ email: req.body.email });
   if (!user || !(await user.comparePassword(req.body.password))) return res.status(401).json({ message: 'Email or password is incorrect.' });
+  if (user.role === 'sales') return res.status(403).json({ message: 'Use the salesperson login to access the Sales app.' });
   res.json({ token: tokenFor({ id: user.id, role: user.role, name: user.name }), user: { id: user.id, name: user.name, email: user.email, role: user.role } });
 }));
 
-router.post('/auth/engineer/otp', [body('mobile').matches(/^\+?[0-9\s-]{10,16}$/), validate], asyncHandler(async (req, res) => {
-  const mobile = req.body.mobile.replace(/\D/g, '');
-  const engineer = await Engineer.findOne({ mobile, active: true });
-  if (!engineer) return res.status(403).json({ message: 'This mobile number is not on the active engineer list.' });
-  const code = await createOtpChallenge(mobile, 'engineer');
-  res.json({ message: 'Verification code sent.', ...code });
-}));
-router.post('/auth/engineer/verify', [
-  body('mobile').matches(/^\+?[0-9\s-]{10,16}$/), body('otp').isLength({ min: 6, max: 6 }), validate
+router.post('/auth/engineer/login', [
+  body('mobile').matches(/^\+?[0-9\s-]{10,16}$/),
+  body('password').isLength({ min: 1, max: 128 }),
+  validate
 ], asyncHandler(async (req, res) => {
-  const mobile = req.body.mobile.replace(/\D/g, '');
-  if (!(await verifyOtpChallenge(mobile, 'engineer', req.body.otp))) return res.status(401).json({ message: 'The verification code is invalid or expired.' });
-  const engineer = await Engineer.findOne({ mobile, active: true });
-  if (!engineer) return res.status(403).json({ message: 'Engineer is not active.' });
+  const engineer = await Engineer.findOne({ mobile: { $in: engineerMobileVariants(req.body.mobile) }, active: true });
+  if (!engineer?.passwordHash || !(await bcrypt.compare(req.body.password, engineer.passwordHash))) {
+    return res.status(401).json({ message: 'Mobile number or password is incorrect.' });
+  }
   res.json({ token: tokenFor({ id: engineer.id, role: 'engineer', name: engineer.name }), user: { id: engineer.id, name: engineer.name, role: 'engineer' } });
 }));
 
@@ -113,42 +162,19 @@ router.post('/auth/customer/verify', [body('mobile').matches(/^\+?[0-9\s-]{10,16
   res.json({ verificationToken: tokenFor({ mobile, role: 'verified-customer' }, '20m') });
 }));
 
-router.post('/auth/customer/access/otp', [
-  body('machineCode').isAlphanumeric(), body('mobile').matches(/^\+?[0-9\s-]{10,16}$/), validate
-], asyncHandler(async (req, res) => {
-  const mobile = req.body.mobile.replace(/\D/g, '');
-  const machine = await Machine.findOne({ machineCode: req.body.machineCode.toUpperCase(), status: 'registered' }).select('_id').lean();
-  if (!machine || !(await Customer.exists({ machine: machine._id, mobile }))) {
-    return res.status(403).json({ message: 'This mobile number is not registered to this machine.' });
-  }
-  const result = await createOtpChallenge(mobile, `customer-access:${machine._id}`);
-  res.json({ message: 'Verification code sent.', ...result });
-}));
-
-router.post('/auth/customer/access/verify', [
-  body('machineCode').isAlphanumeric(), body('mobile').matches(/^\+?[0-9\s-]{10,16}$/), body('otp').isLength({ min: 6, max: 6 }), validate
-], asyncHandler(async (req, res) => {
-  const mobile = req.body.mobile.replace(/\D/g, '');
-  const machine = await Machine.findOne({ machineCode: req.body.machineCode.toUpperCase(), status: 'registered' }).select('_id').lean();
-  if (!machine || !(await verifyOtpChallenge(mobile, `customer-access:${machine._id}`, req.body.otp))) {
-    return res.status(401).json({ message: 'The verification code is invalid or expired.' });
-  }
-  if (!(await Customer.exists({ machine: machine._id, mobile }))) {
-    return res.status(403).json({ message: 'This mobile number is not registered to this machine.' });
-  }
-  res.json({ customerToken: tokenFor({ machine: machine._id, role: 'machine-customer' }, '30d') });
-}));
-
-router.get('/machines/lookup/:machineCode', [param('machineCode').isAlphanumeric(), validate], asyncHandler(async (req, res) => {
+router.post('/auth/customer/access/otp', (_req, res) => res.status(410).json({ message: 'Use /api/scan/otp with the QR or machine code.' }));
+router.post('/auth/customer/access/verify', (_req, res) => res.status(410).json({ message: 'Use /api/scan/verify to verify the QR owner.' }));
+router.get('/machines/lookup/:machineCode', authenticate, [param('machineCode').isAlphanumeric(), validate], asyncHandler(async (req, res) => {
   const machine = await Machine.findOne({ machineCode: req.params.machineCode.toUpperCase() }).select('machineCode status productType model serialNumber').lean();
-  if (!machine) return res.status(404).json({ message: 'We could not find this machine. Please check the QR code or contact support.' });
-  const installation = await Installation.findOne({ machine: machine._id }).select('serialNumber').lean();
-  const customerToken = machine.status === 'registered'
-    ? tokenFor({ machine: machine._id, role: 'machine-customer' }, '30d')
-    : null;
-  res.json({ machine, installation, customerToken });
+  if (!machine) return res.status(404).json({ message: 'Machine not found.' });
+  if (['machine-customer', 'machine-enrollment'].includes(req.user.role)) {
+    const verified = await verifiedMachineSession(req.user, req.user.role === 'machine-enrollment');
+    if (String(verified.machine._id) !== String(machine._id)) return res.status(403).json({ message: 'This session cannot access another machine.' });
+  } else if (!['admin','service','sales','engineer'].includes(req.user.role)) return res.status(403).json({ message: 'Verify your identity before opening machine details.' });
+  const installation = await Installation.findOne({ machine: machine._id }).select('customerName customerMobile installationDate serialNumber siteAddress serviceReport.engineerRemark').lean();
+  const customer = await Customer.findOne({ machine: machine._id, deletedAt: null }).select('name mobile address email').lean();
+  res.set('Cache-Control', 'private, no-store'); res.json({ machine, installation, customer, ...(['admin','service','sales','engineer'].includes(req.user.role) && customer ? { details: await customerDetails('registered', customer._id, true) } : {}) });
 }));
-
 router.post('/machines/generate', authenticate, allowRoles('admin'), [body('quantity').isInt({ min: 1, max: 500 }), validate], asyncHandler(async (req, res) => {
   const quantity = Number(req.body.quantity);
   const machines = [];
@@ -173,7 +199,52 @@ router.get('/machines', authenticate, allowRoles('admin', 'service'), asyncHandl
   res.json({ items, page, limit, total });
 }));
 
-router.post('/installations', authenticate, [body('machineCode').isAlphanumeric(), body('serialNumber').trim().notEmpty(), body('customerName').trim().notEmpty(), body('customerMobile').matches(/^\+?[0-9\s-]{10,16}$/), body('siteAddress').trim().notEmpty(), body('productType').trim().notEmpty(), body('photos').isArray({ min: 1 }), body('photos.*.url').isString().notEmpty(), validate], asyncHandler(async (req, res) => {
+router.delete('/machines/:id', authenticate, allowRoles('admin'), [param('id').isMongoId(), validate], asyncHandler(async (req, res) => {
+  const machine = await Machine.findById(req.params.id).select('_id');
+  if (!machine) return res.status(404).json({ message: 'Machine not found.' });
+  await Promise.all([
+    Ticket.deleteMany({ machine: machine._id }),
+    Customer.deleteMany({ machine: machine._id }),
+    Installation.deleteMany({ machine: machine._id })
+  ]);
+  await machine.deleteOne();
+  res.json({ message: 'Machine and its related records deleted.' });
+}));
+
+router.post('/installations', authenticate, allowRoles('admin', 'service', 'engineer'), [
+  body('machineCode').isAlphanumeric(),
+  body('serialNumber').trim().notEmpty(),
+  body('customerName').trim().notEmpty(),
+  body('customerMobile').matches(/^\+?[0-9\s-]{10,16}$/),
+  body('siteAddress').trim().notEmpty(),
+  body('productType').trim().notEmpty(),
+  body('photos').isArray({ min: 1 }),
+  body('photos.*.url').isString().notEmpty(),
+  body('reportType').isIn(['Installation', 'Service']),
+  body('trainingRecipientName').trim().notEmpty().isLength({ max: 120 }),
+  body('trainingRecipientMobile').matches(/^\+?[0-9\s-]{10,16}$/),
+  body('managerName').trim().notEmpty().isLength({ max: 120 }),
+  body('managerMobile').matches(/^\+?[0-9\s-]{10,16}$/),
+  body('ownerName').trim().notEmpty().isLength({ max: 120 }),
+  body('ownerMobile').matches(/^\+?[0-9\s-]{10,16}$/),
+  body('mechanicName').trim().notEmpty().isLength({ max: 120 }),
+  body('mechanicMobile').matches(/^\+?[0-9\s-]{10,16}$/),
+  body('state').trim().notEmpty().isLength({ max: 120 }),
+  body('district').trim().notEmpty().isLength({ max: 120 }),
+  body('city').trim().notEmpty().isLength({ max: 120 }),
+  body('pinCode').trim().matches(/^[A-Za-z0-9 -]{3,12}$/),
+  body('location.latitude').isFloat({ min: -90, max: 90 }),
+  body('location.longitude').isFloat({ min: -180, max: 180 }),
+  body('installationPhoto.filename').isString().matches(/^[a-f0-9]{32}\.(jpg|png|webp)$/),
+  body('installationPhoto.url').isString().matches(/^\/uploads\/[a-f0-9]{32}\.(jpg|png|webp)$/),
+  body('attendancePhoto.filename').isString().matches(/^[a-f0-9]{32}\.(jpg|png|webp)$/),
+  body('attendancePhoto.url').isString().matches(/^\/uploads\/[a-f0-9]{32}\.(jpg|png|webp)$/),
+  body('invoiceCopy.filename').optional().isString().matches(/^[a-f0-9]{32}\.pdf$/),
+  body('invoiceCopy.url').optional().isString().matches(/^\/uploads\/[a-f0-9]{32}\.pdf$/),
+  body('engineerRemark').optional({ values: 'falsy' }).isString().isLength({ max: 2000 }),
+  body('reportText').trim().notEmpty().isLength({ max: 5000 }),
+  validate
+], asyncHandler(async (req, res) => {
   const machine = await Machine.findOne({ machineCode: req.body.machineCode.toUpperCase() });
   if (!machine) return res.status(404).json({ message: 'Machine not found.' });
   if (machine.status !== 'generated') return res.status(409).json({ message: 'Installation has already been recorded for this machine.' });
@@ -183,10 +254,33 @@ router.post('/installations', authenticate, [body('machineCode').isAlphanumeric(
     customerName: req.body.customerName, customerMobile: req.body.customerMobile.replace(/\D/g, ''),
     serialNumber: req.body.serialNumber, model: req.body.model, productType: req.body.productType,
     commissioningNotes: req.body.commissioningNotes, checklist: req.body.checklist || checklistDefaults.map((label) => ({ label, complete: true })),
-    photos: req.body.photos || []
+    photos: req.body.photos || [],
+    serviceReport: {
+      reportType: req.body.reportType,
+      trainingRecipientName: req.body.trainingRecipientName,
+      trainingRecipientMobile: req.body.trainingRecipientMobile,
+      managerName: req.body.managerName,
+      managerMobile: req.body.managerMobile,
+      ownerName: req.body.ownerName,
+      ownerMobile: req.body.ownerMobile,
+      mechanicName: req.body.mechanicName,
+      mechanicMobile: req.body.mechanicMobile,
+      state: req.body.state,
+      district: req.body.district,
+      city: req.body.city,
+      pinCode: req.body.pinCode,
+      location: req.body.location,
+      installationPhoto: req.body.installationPhoto,
+      attendancePhoto: req.body.attendancePhoto,
+      invoiceCopy: req.body.invoiceCopy,
+      engineerRemark: req.body.engineerRemark,
+      reportText: req.body.reportText,
+      submittedAt: new Date()
+    }
   });
   machine.status = 'installed'; machine.serialNumber = installation.serialNumber; machine.model = installation.model; machine.productType = installation.productType;
   await machine.save();
+  if (machine.salesCustomer) await SalesCustomer.findOneAndUpdate({ _id: machine.salesCustomer, deletedAt: null }, { $set: { location: installation.location } }, { runValidators: true });
   await notifyBackOffice('Machine installation recorded', `${machine.machineCode} was installed by ${req.user.name}.`);
   res.status(201).json({ installation, reference: `INS-${installation.id.slice(-8).toUpperCase()}` });
 }));
@@ -208,7 +302,7 @@ router.get('/installations', authenticate, allowRoles('admin', 'service'), async
 
 router.get('/customers', authenticate, allowRoles('admin', 'service'), asyncHandler(async (req, res) => {
   const { page, limit, skip } = pageQuery(req);
-  const filter = {};
+  const filter = { deletedAt: null };
   if (req.query.search) {
     const expression = searchRegex(req.query.search);
     const matchingMachines = await Machine.distinct('_id', { machineCode: expression });
@@ -218,35 +312,36 @@ router.get('/customers', authenticate, allowRoles('admin', 'service'), asyncHand
   res.json({ items, page, limit, total });
 }));
 
-router.post('/customers/register', [body('machineCode').isAlphanumeric(), body('name').trim().notEmpty(), body('mobile').matches(/^\+?[0-9\s-]{10,16}$/), body('serialNumber').trim().notEmpty(), validate], asyncHandler(async (req, res) => {
-  const machine = await Machine.findOne({ machineCode: req.body.machineCode.toUpperCase() });
+router.delete('/customers/:id', authenticate, allowRoles('admin'), [param('id').isMongoId(), validate], asyncHandler(async (req, res) => {
+  const actor = await User.findById(req.user.id);
+  if (!actor || actor.role !== 'admin') return res.status(403).json({ message: 'Admin access required.' });
+  res.json(await deleteCustomer({ type: 'registered', id: req.params.id, actor }));
+}));
+
+router.post('/customers/register', authenticate, allowRoles('machine-enrollment'), [body('machineCode').isAlphanumeric(), body('name').trim().notEmpty(), body('mobile').matches(/^\+?[0-9\s-]{10,16}$/), body('serialNumber').trim().notEmpty(), validate], asyncHandler(async (req, res) => {
+  const verified = await verifiedMachineSession(req.user, true);
+  const machine = verified.machine;
+  if (machine.machineCode !== req.body.machineCode.toUpperCase() || req.user.phoneHash !== phoneHash(req.body.mobile)) return res.status(403).json({ message: 'Registration must match the verified installation and phone.' });
   if (!machine) return res.status(404).json({ message: 'Machine not found.' });
   if (machine.status === 'generated') return res.status(409).json({ message: 'Please complete the machine installation before registration.' });
   if (machine.status === 'registered') return res.status(409).json({ message: 'This machine is already registered.' });
   const installation = await Installation.findOne({ machine: machine._id });
   if (installation && installation.serialNumber !== req.body.serialNumber) return res.status(422).json({ message: 'Serial number does not match the installation record.' });
   const customer = await Customer.create({
-    machine: machine._id, name: req.body.name.trim(), mobile: req.body.mobile.replace(/\D/g, ''),
+    machine: machine._id, name: req.body.name.trim(), mobile: phoneKey(req.body.mobile),
     serialNumber: req.body.serialNumber, model: req.body.model || machine.model, productType: req.body.productType || machine.productType,
-    email: req.body.email, address: req.body.address, purchaseDate: req.body.purchaseDate || undefined, dealer: req.body.dealer
+    location: installation?.location, email: req.body.email, address: req.body.address, purchaseDate: req.body.purchaseDate || undefined, dealer: req.body.dealer
   });
   machine.status = 'registered'; await machine.save();
   await notifyBackOffice('Customer registration completed', `${customer.name} registered machine ${machine.machineCode}.`);
-  res.status(201).json({ customer: { name: customer.name, machineCode: machine.machineCode }, customerToken: tokenFor({ machine: machine._id, role: 'machine-customer' }, '30d') });
+  res.status(201).json({ customer: { name: customer.name, machineCode: machine.machineCode }, customerToken: tokenFor({ machine: machine._id, customerId: customer.id, role: 'machine-customer', identityVerified: 'otp', phoneHash: phoneHash(customer.mobile) }, '30m') });
 }));
 
 function customerMachine(req, res, next) {
-  const token = req.headers.authorization?.replace(/^Bearer\s+/i, '');
-  try {
-    const payload = jwt.verify(token || '', config.jwtSecret);
-    if (payload.role !== 'machine-customer') throw new Error('Invalid role');
-    req.customerMachine = payload.machine;
-    return next();
-  } catch {
-    return res.status(401).json({ message: 'Please register this machine to view its service history.' });
-  }
+  authenticate(req, res, () => {
+    verifiedMachineSession(req.user).then(({ machine }) => { req.customerMachine = machine.id; next(); }).catch(next);
+  });
 }
-
 router.post('/tickets', customerMachine, [
   body('issueCategory').isIn(['Error code', 'Not starting', 'Noise', 'Performance', 'Other']),
   body('description').trim().isLength({ min: 5, max: 3000 }), validate
@@ -303,6 +398,60 @@ router.get('/engineer/tickets', authenticate, allowRoles('engineer'), asyncHandl
   res.json({ items });
 }));
 
+router.post('/engineer/tickets/:id/report', authenticate, allowRoles('engineer'), [
+  param('id').isMongoId(),
+  body('reportType').isIn(['Installation', 'Service']),
+  body('trainingRecipientName').trim().notEmpty().isLength({ max: 120 }),
+  body('trainingRecipientMobile').matches(/^\+?[0-9\s-]{10,16}$/),
+  body('managerName').trim().notEmpty().isLength({ max: 120 }),
+  body('managerMobile').matches(/^\+?[0-9\s-]{10,16}$/),
+  body('ownerName').trim().notEmpty().isLength({ max: 120 }),
+  body('ownerMobile').matches(/^\+?[0-9\s-]{10,16}$/),
+  body('mechanicName').trim().notEmpty().isLength({ max: 120 }),
+  body('mechanicMobile').matches(/^\+?[0-9\s-]{10,16}$/),
+  body('state').trim().notEmpty().isLength({ max: 120 }),
+  body('district').trim().notEmpty().isLength({ max: 120 }),
+  body('city').trim().notEmpty().isLength({ max: 120 }),
+  body('pinCode').trim().matches(/^[A-Za-z0-9 -]{3,12}$/),
+  body('latitude').isFloat({ min: -90, max: 90 }),
+  body('longitude').isFloat({ min: -180, max: 180 }),
+  body('reportText').trim().notEmpty().isLength({ max: 5000 }),
+  body('attendancePhoto.filename').isString().notEmpty(),
+  body('attendancePhoto.url').isString().matches(/^\/uploads\/[a-f0-9]{32}\.(jpg|png|webp)$/),
+  validate
+], asyncHandler(async (req, res) => {
+  const engineer = await Engineer.findOne({ _id: req.user.id, active: true }).select('name').lean();
+  if (!engineer) return res.status(403).json({ message: 'Your engineer account is not active.' });
+  const ticket = await Ticket.findOne({ _id: req.params.id, assignedEngineer: req.user.id });
+  if (!ticket) return res.status(404).json({ message: 'This service request is not assigned to your engineer account.' });
+  if (ticket.status === 'Closed' || ticket.status === 'Resolved') {
+    return res.status(409).json({ message: 'A service report cannot be added to a resolved or closed request.' });
+  }
+  const { reportType, trainingRecipientName, trainingRecipientMobile, managerName, managerMobile, ownerName, ownerMobile, mechanicName, mechanicMobile, state, district, city, pinCode, latitude, longitude, reportText, attendancePhoto } = req.body;
+  ticket.serviceReport = {
+    reportType,
+    trainingRecipientName,
+    trainingRecipientMobile,
+    managerName,
+    managerMobile,
+    ownerName,
+    ownerMobile,
+    mechanicName,
+    mechanicMobile,
+    state,
+    district,
+    city,
+    pinCode,
+    location: { latitude: Number(latitude), longitude: Number(longitude) },
+    reportText,
+    attendancePhoto,
+    submittedAt: new Date()
+  };
+  ticket.auditTrail.push({ action: 'service-report', message: `${reportType} service report submitted`, changedBy: engineer.name });
+  await ticket.save();
+  res.status(201).json({ ticket: { id: ticket.id, serviceReport: ticket.serviceReport } });
+}));
+
 router.patch('/engineer/tickets/:id/status', authenticate, allowRoles('engineer'), [
   param('id').isMongoId(),
   body('status').isIn(['In Progress', 'Resolved']),
@@ -357,7 +506,7 @@ router.get('/tickets/:id', authenticate, allowRoles('admin', 'service'), [param(
     .lean();
   if (!ticket) return res.status(404).json({ message: 'Ticket not found.' });
   const [installation, customer, machineTickets] = await Promise.all([
-    Installation.findOne({ machine: ticket.machine._id }).select('engineerName installationDate siteAddress serialNumber model productType commissioningNotes photos checklist').lean(),
+    Installation.findOne({ machine: ticket.machine._id }).select('engineerName installationDate siteAddress serialNumber model productType commissioningNotes photos checklist serviceReport.engineerRemark serviceReport.invoiceCopy').lean(),
     Customer.findOne({ machine: ticket.machine._id }).select('name mobile email address purchaseDate dealer createdAt').lean(),
     Ticket.find({ machine: ticket.machine._id }).select('ticketNumber issueCategory priority status createdAt').sort({ createdAt: -1 }).limit(20).lean()
   ]);
@@ -462,13 +611,20 @@ router.patch('/tickets/:id', authenticate, allowRoles('admin', 'service'), [
   res.json({ ticket: updated, ...(notification ? { engineerNotification: notification } : {}) });
 }));
 
+router.delete('/tickets/:id', authenticate, allowRoles('admin'), [param('id').isMongoId(), validate], asyncHandler(async (req, res) => {
+  const ticket = await Ticket.findById(req.params.id);
+  if (!ticket) return res.status(404).json({ message: 'Ticket not found.' });
+  await ticket.deleteOne();
+  res.json({ message: 'Service ticket deleted.' });
+}));
+
 router.get('/machines/:id/history', authenticate, allowRoles('admin', 'service'), [
   param('id').isMongoId(), validate
 ], asyncHandler(async (req, res) => {
   const machine = await Machine.findById(req.params.id).select('machineCode qrUrl status productType model serialNumber createdAt').lean();
   if (!machine) return res.status(404).json({ message: 'Machine not found.' });
   const [installation, customer, tickets] = await Promise.all([
-    Installation.findOne({ machine: machine._id }).select('engineerName installationDate siteAddress serialNumber model productType commissioningNotes photos checklist').lean(),
+    Installation.findOne({ machine: machine._id }).select('engineerName installationDate siteAddress serialNumber model productType commissioningNotes photos checklist serviceReport.engineerRemark serviceReport.invoiceCopy').lean(),
     Customer.findOne({ machine: machine._id }).select('name mobile email address purchaseDate dealer createdAt').lean(),
     Ticket.find({ machine: machine._id }).select('ticketNumber issueCategory priority status createdAt').sort({ createdAt: -1 }).limit(20).lean()
   ]);
@@ -490,14 +646,128 @@ router.get('/assignment-options', authenticate, allowRoles('admin', 'service'), 
   ]);
   res.json({ serviceUsers, engineers });
 }));
-router.post('/users', authenticate, allowRoles('admin'), [body('name').trim().notEmpty(), body('email').isEmail().normalizeEmail(), body('password').isLength({ min: 12 }), body('role').isIn(['admin', 'service']), validate], asyncHandler(async (req, res) => {
+router.post('/users', authenticate, allowRoles('admin'), [body('name').trim().notEmpty(), body('email').isEmail().normalizeEmail(), body('password').isLength({ min: 12 }), body('role').isIn(['admin', 'service', 'sales']), validate], asyncHandler(async (req, res) => {
   const user = await User.create({ name: req.body.name, email: req.body.email, passwordHash: await User.hashPassword(req.body.password), role: req.body.role });
   res.status(201).json({ user: { id: user.id, name: user.name, email: user.email, role: user.role } });
 }));
-router.get('/engineers', authenticate, allowRoles('admin'), asyncHandler(async (_req, res) => res.json({ items: await Engineer.find().sort({ name: 1 }).lean() })));
-router.post('/engineers', authenticate, allowRoles('admin'), [body('name').trim().notEmpty(), body('mobile').matches(/^\+?[0-9\s-]{10,16}$/), validate], asyncHandler(async (req, res) => {
-  const engineer = await Engineer.create({ name: req.body.name, mobile: req.body.mobile.replace(/\D/g, '') });
-  res.status(201).json({ engineer });
+
+router.patch('/users/:id/password', authenticate, allowRoles('admin'), [
+  param('id').isMongoId().withMessage('Choose a valid team member.'),
+  body('password').isString().isLength({ min: 12, max: 72 }).withMessage('Use a password between 12 and 72 characters.')
+    .custom(value => Buffer.byteLength(value, 'utf8') <= 72).withMessage('Password must be at most 72 UTF-8 bytes.'),
+  validate
+], asyncHandler(async (req, res) => {
+  const actor = await User.findById(req.user.id).select('role');
+  if (!actor || actor.role !== 'admin') return res.status(403).json({ message: 'Admin access required to change team passwords.' });
+  const user = await User.findById(req.params.id);
+  if (!user) return res.status(404).json({ message: 'Team member not found.' });
+  user.passwordHash = await User.hashPassword(req.body.password);
+  await user.save();
+  res.json({ message: 'Password updated successfully.' });
+}));
+router.get('/engineers', authenticate, allowRoles('admin'), asyncHandler(async (_req, res) => {
+  const engineers = await Engineer.find().select('name mobile active passwordHash').sort({ name: 1 }).lean();
+  res.json({ items: engineers.map(({ passwordHash, ...engineer }) => ({ ...engineer, passwordConfigured: Boolean(passwordHash) })) });
+}));
+router.post('/engineers', authenticate, allowRoles('admin'), [
+  body('name').trim().notEmpty(),
+  body('mobile').matches(/^\+?[0-9\s-]{10,16}$/),
+  body('password').isLength({ min: 8, max: 128 }),
+  validate
+], asyncHandler(async (req, res) => {
+  const mobileVariants = engineerMobileVariants(req.body.mobile);
+  if (await Engineer.exists({ mobile: { $in: mobileVariants } })) {
+    return res.status(409).json({ message: 'An engineer with this mobile number already exists.' });
+  }
+  const engineer = await Engineer.create({
+    name: req.body.name.trim(),
+    mobile: mobileVariants[0],
+    passwordHash: await bcrypt.hash(req.body.password, 12)
+  });
+  res.status(201).json({ engineer: { id: engineer.id, name: engineer.name, mobile: engineer.mobile, active: engineer.active, passwordConfigured: true } });
+}));
+router.patch('/engineers/:id/password', authenticate, allowRoles('admin'), [
+  param('id').isMongoId(),
+  body('password').isLength({ min: 8, max: 128 }),
+  validate
+], asyncHandler(async (req, res) => {
+  const engineer = await Engineer.findById(req.params.id);
+  if (!engineer) return res.status(404).json({ message: 'Engineer not found.' });
+  engineer.passwordHash = await bcrypt.hash(req.body.password, 12);
+  await engineer.save();
+  res.json({ message: 'Engineer password updated.' });
+}));
+
+router.get('/management-dashboard', authenticate, allowRoles('admin', 'service'), [
+  query('from').isString().custom(isValidDateKey),
+  query('to').isString().custom(isValidDateKey),
+  validate
+], asyncHandler(async (req, res) => {
+  const { from, to } = req.query;
+  if (from > to) return res.status(422).json({ message: 'The start date must be on or before the end date.' });
+  const range = dashboardDateKeys(from, to);
+  const dateFilter = { $gte: range.start, $lt: range.end };
+  const periodMatch = (field) => ({ [field]: dateFilter });
+  const [ticketStatusCounts, installationCount, pendingMachines, createdMachines, recentInstallations, ticketTrend, installationTrend] = await Promise.all([
+    Ticket.aggregate([
+      { $match: periodMatch('createdAt') },
+      { $group: { _id: '$status', count: { $sum: 1 } } }
+    ]),
+    Installation.countDocuments(periodMatch('installationDate')),
+    Machine.countDocuments({ ...periodMatch('createdAt'), status: 'generated' }),
+    Machine.countDocuments(periodMatch('createdAt')),
+    Installation.find(periodMatch('installationDate'))
+      .populate('machine', 'machineCode')
+      .sort({ installationDate: -1 })
+      .limit(10)
+      .lean(),
+    Ticket.aggregate([
+      { $match: periodMatch('createdAt') },
+      { $group: { _id: { $dateToString: { format: range.bucket === 'day' ? '%Y-%m-%d' : '%Y-%m', date: '$createdAt', timezone: 'Asia/Kolkata' } }, count: { $sum: 1 } } }
+    ]),
+    Installation.aggregate([
+      { $match: periodMatch('installationDate') },
+      { $group: { _id: { $dateToString: { format: range.bucket === 'day' ? '%Y-%m-%d' : '%Y-%m', date: '$installationDate', timezone: 'Asia/Kolkata' } }, count: { $sum: 1 } } }
+    ])
+  ]);
+  const statuses = ['Open', 'Assigned', 'In Progress', 'Resolved', 'Closed'].map((status) => ({
+    status,
+    count: ticketStatusCounts.find((item) => item._id === status)?.count || 0
+  }));
+  const tickets = statuses.reduce((total, item) => total + item.count, 0);
+  const ticketCountsByPeriod = new Map(ticketTrend.map((item) => [item._id, item.count]));
+  const installationCountsByPeriod = new Map(installationTrend.map((item) => [item._id, item.count]));
+  const trend = range.keys.map((period) => ({
+    period,
+    tickets: ticketCountsByPeriod.get(period) || 0,
+    installations: installationCountsByPeriod.get(period) || 0
+  }));
+  res.json({
+    period: { from, to, bucket: range.bucket },
+    service: {
+      tickets,
+      open: statuses.filter((item) => ['Open', 'Assigned', 'In Progress'].includes(item.status)).reduce((total, item) => total + item.count, 0),
+      resolved: statuses.find((item) => item.status === 'Resolved').count,
+      byStatus: statuses
+    },
+    installation: {
+      completed: installationCount,
+      pending: pendingMachines,
+      machinesCreated: createdMachines,
+      progress: createdMachines ? Math.round((Math.max(0, createdMachines - pendingMachines) / createdMachines) * 100) : null,
+      recent: recentInstallations.map((item) => ({
+        id: item._id,
+        machineCode: item.machine?.machineCode || '—',
+        customerName: item.customerName,
+        engineerName: item.engineerName || '—',
+        installationDate: item.installationDate,
+        siteAddress: item.siteAddress
+      }))
+    },
+    trend,
+    sales: { available: true, message: 'Quotations and order amounts are available in the Sales module.' },
+    revenue: { available: true, endpoint: '/api/finance/summary', message: 'Admin financial reporting uses recorded invoices, collections and approved staff expenses.' }
+  });
 }));
 
 router.get('/dashboard', authenticate, allowRoles('admin', 'service'), asyncHandler(async (_req, res) => {

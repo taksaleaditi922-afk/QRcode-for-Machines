@@ -1,9 +1,39 @@
+import { customerLocation } from './customer-location.js';
+import { customerChangeSchema } from './customer-history.js';
 import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
 
 const { Schema, model } = mongoose;
 const photoSchema = new Schema({ filename: String, url: String }, { _id: false });
+const serviceReportSchema = new Schema({
+  reportType: { type: String, enum: ['Installation', 'Service'], required: true },
+  trainingRecipientName: { type: String, required: true },
+  trainingRecipientMobile: { type: String, required: true },
+  managerName: { type: String, required: true },
+  managerMobile: { type: String, required: true },
+  ownerName: { type: String, required: true },
+  ownerMobile: { type: String, required: true },
+  mechanicName: { type: String, required: true },
+  mechanicMobile: { type: String, required: true },
+  state: { type: String, required: true },
+  district: { type: String, required: true },
+  city: { type: String, required: true },
+  pinCode: { type: String, required: true },
+  location: {
+    latitude: { type: Number, required: true },
+    longitude: { type: Number, required: true }
+  },
+  installationPhoto: photoSchema,
+  attendancePhoto: { type: photoSchema, required: true },
+  invoiceCopy: photoSchema,
+  engineerRemark: { type: String, maxlength: 2000 },
+  reportText: { type: String, required: true, maxlength: 5000 },
+  submittedAt: { type: Date, default: Date.now }
+}, { _id: false });
 const machineSchema = new Schema({
+  salesCustomer: { type: Schema.Types.ObjectId, ref: 'SalesCustomer' },
+  salesperson: { type: Schema.Types.ObjectId, ref: 'User' },
+  quotation: { type: Schema.Types.ObjectId, ref: 'Quotation' },
   machineCode: { type: String, unique: true, required: true, index: true },
   qrUrl: String,
   status: { type: String, enum: ['generated', 'installed', 'registered'], default: 'generated', index: true },
@@ -22,14 +52,18 @@ const installationSchema = new Schema({
   serialNumber: { type: String, required: true, index: true },
   model: String, productType: { type: String, required: true },
   commissioningNotes: String, photos: [photoSchema],
+  serviceReport: serviceReportSchema,
   checklist: [{ label: String, complete: Boolean }]
 }, { timestamps: true });
 const customerSchema = new Schema({
+  deletedAt: { type: Date, default: null, index: true }, deletedBy: { type: Schema.Types.ObjectId, ref: 'User' }, deletedByName: String,
+  lastEditedBy: String, lastEditedAt: Date, ownerName: String, managerName: String, managerMobile: String, changeHistory: [customerChangeSchema],
   name: { type: String, required: true },
   mobile: { type: String, required: true, index: true },
-  email: String, address: String, machine: { type: Schema.Types.ObjectId, ref: 'Machine', required: true, unique: true },
+  email: String, address: String, location: { latitude: Number, longitude: Number }, machine: { type: Schema.Types.ObjectId, ref: 'Machine', required: true, unique: true },
   serialNumber: { type: String, required: true }, model: String, productType: String, purchaseDate: Date, dealer: String
 }, { timestamps: true });
+customerSchema.plugin(customerLocation);
 const ticketSchema = new Schema({
   ticketNumber: { type: String, unique: true, index: true },
   machine: { type: Schema.Types.ObjectId, ref: 'Machine', required: true, index: true },
@@ -45,13 +79,19 @@ const ticketSchema = new Schema({
   statusHistory: [{ status: String, note: String, changedBy: String, at: { type: Date, default: Date.now } }],
   auditTrail: [{ action: String, message: String, changedBy: String, at: { type: Date, default: Date.now } }],
   resolutionNotes: String,
+  serviceReport: serviceReportSchema,
   idempotencyKey: { type: String, unique: true, sparse: true }
 }, { timestamps: true });
 ticketSchema.index({ createdAt: -1 });
-const engineerSchema = new Schema({ name: { type: String, required: true }, mobile: { type: String, required: true, unique: true }, active: { type: Boolean, default: true } }, { timestamps: true });
+const engineerSchema = new Schema({
+  name: { type: String, required: true },
+  mobile: { type: String, required: true, unique: true },
+  passwordHash: String,
+  active: { type: Boolean, default: true }
+}, { timestamps: true });
 const userSchema = new Schema({
   name: { type: String, required: true }, email: { type: String, required: true, unique: true, lowercase: true },
-  passwordHash: { type: String, required: true }, role: { type: String, enum: ['admin', 'service'], default: 'service' }
+  passwordHash: { type: String, required: true }, role: { type: String, enum: ['admin', 'service', 'sales'], default: 'service' }
 }, { timestamps: true });
 const otpSchema = new Schema({
   mobile: { type: String, required: true },

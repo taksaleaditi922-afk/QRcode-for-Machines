@@ -4,3 +4,6 @@ dist/
 uploads/
 coverage/
 .DS_Store
+
+server/private-receipts/
+.logs/

@@ -1,0 +1,170 @@
+﻿.staff-shell{min-height:100dvh;background:#f3f7f4;color:#243f32;padding-bottom:env(safe-area-inset-bottom);isolation:isolate}.staff-header{position:sticky;top:0;z-index:20;background:#fff;border-bottom:1px solid #e3ece6;padding-top:env(safe-area-inset-top)}.staff-header-inner{max-width:1000px;margin:auto;min-height:76px;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 24px}.staff-brand{display:flex;align-items:center;gap:11px;min-width:0}.staff-app-mark{width:42px;height:42px;display:grid;place-items:center;border-radius:13px;background:#145c4a;color:#fff;flex-shrink:0}.staff-brand>span:last-child{display:grid;gap:5px;min-width:0}.staff-brand b{font:800 14px Manrope,sans-serif;letter-spacing:-.3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.staff-brand small{font-size:9px;font-weight:700;letter-spacing:1.6px;color:#7c9184}.staff-account{display:flex;align-items:center;gap:8px;flex-shrink:0}.staff-avatar{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;background:#e7f2eb;color:#21614a;font-size:13px;font-weight:800}.staff-signout{width:44px;height:44px;display:grid;place-items:center;background:none;border:1px solid #e3ece6;border-radius:12px;color:#6d8074}.staff-main{width:100%;max-width:1000px;margin:auto;padding:26px 24px calc(115px + env(safe-area-inset-bottom));display:grid;gap:22px;min-width:0}.staff-main>*{min-width:0}.staff-bottom-nav{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:100%;max-width:1000px;z-index:30;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;background:#fffffffa;border:1px solid #e0eae3;border-bottom:0;border-radius:20px 20px 0 0;padding:9px 16px calc(10px + env(safe-area-inset-bottom));box-shadow:0 -8px 30px #163d2809;backdrop-filter:blur(15px)}.staff-nav-item{display:grid;justify-items:center;gap:5px;min-height:55px;padding:3px 0;color:#829087;touch-action:manipulation}.staff-nav-item>span{display:grid;place-items:center;width:58px;height:32px;border-radius:12px}.staff-nav-item b{font-size:11px;font-weight:500}.staff-nav-item.active{color:#145c4a}.staff-nav-item.active>span{background:#e7f4eb}.staff-nav-item.active b{font-weight:800}.staff-offline{display:flex;align-items:center;gap:10px;border-radius:10px;padding:12px 14px;background:#fff2d6;color:#92631b;font-size:12px}.staff-welcome{padding:4px 2px}.staff-welcome h1{font:800 27px/1.25 Manrope,sans-serif;margin:8px 0 10px;letter-spacing:-1px}.staff-welcome p{color:#7c8d81;font-size:13px;line-height:1.7;margin:0}.staff-job-summary{display:flex;gap:8px;flex-wrap:wrap;margin-top:15px}.staff-job-summary span{padding:8px 12px;border-radius:20px;background:#e4f1e8;color:#216349;font-size:11px;font-weight:700}.staff-shell .panel{border-radius:16px}.staff-shell .field-label{font-size:12px;gap:8px}.staff-shell .field-label input,.staff-shell .field-label textarea,.staff-shell .field-label select{min-height:48px;font-size:16px;border-radius:11px;padding:12px;min-width:0;max-width:100%}.staff-shell .button{min-height:46px;border-radius:11px;font-size:12px}.staff-shell .button-sm{min-height:44px}.staff-shell button,.staff-shell a,.staff-shell summary{-webkit-tap-highlight-color:transparent}.staff-shell :focus-visible{outline:3px solid #7bb79d;outline-offset:3px}.staff-shell .engineer-ticket-card{width:100%;margin:0;padding:20px}.staff-shell .engineer-ticket{background:#fff;border-radius:14px;padding:18px}.staff-shell .engineer-ticket h3{font-size:17px;line-height:1.5}.staff-shell .engineer-ticket>p{font-size:13px}.staff-shell .engineer-ticket-machine{padding:13px;gap:7px;border-radius:10px}.staff-shell .engineer-ticket-machine b{font-size:13px}.staff-shell .engineer-ticket-machine span{font-size:12px;overflow-wrap:anywhere}.staff-shell .engineer-ticket-meta>b{font-size:11px}.staff-shell .engineer-ticket .field-label textarea{font-size:16px;min-height:90px}.staff-shell .engineer-report-form{min-width:0}.staff-shell .engineer-ticket-actions{gap:10px}.staff-shell .engineer-ticket-actions .button{flex:1}.staff-shell .directory-person{padding:18px 10px;min-height:82px}.staff-shell .directory-person b{font-size:14px}.staff-shell .directory-person small{line-height:1.6}.staff-shell .directory-count>button{min-height:44px}.staff-shell .directory-details .field-section-heading button{min-height:44px}.staff-shell .field-quote-card{border-radius:14px;min-width:0}.staff-shell .field-quote-card>span{min-width:0;overflow-wrap:anywhere}.staff-shell .field-quote-card b{line-height:1.5}.staff-shell .finance-tabs{display:flex;flex-wrap:nowrap;overflow-x:auto;gap:5px;scrollbar-width:none;max-width:100%;padding-bottom:12px}.staff-shell .finance-tabs::-webkit-scrollbar{display:none}.staff-shell .finance-tabs button{flex-shrink:0;min-height:44px;padding:10px 12px}.staff-shell .finance-balance{gap:16px}.staff-shell .finance-record header{align-items:center;flex-wrap:wrap}.staff-shell .finance-account{padding:20px}.staff-shell .finance-heading h2{font-size:21px}.staff-shell .finance-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.staff-shell .finance-empty{padding:35px 12px}.staff-shell .finance-date-filter input{font-size:14px;min-height:44px}.staff-shell .finance-file button{min-width:55px;min-height:44px}.staff-shell .finance-record summary{min-height:44px;padding:10px 0;line-height:1.5}.staff-shell .finance-receipt-actions .button{min-height:44px}.staff-shell .directory-list,.staff-shell .directory-details{min-width:0}.staff-shell-login .staff-main{max-width:520px;padding-bottom:35px}.staff-shell-login .staff-welcome h1{font-size:29px}.staff-shell .engineer-report-grid{min-width:0}.staff-shell input[type=file]{width:100%;min-width:0;max-width:100%;font-size:12px;white-space:normal}.staff-shell input[type=file]::file-selector-button{padding:10px;border:0;border-radius:7px;margin-right:8px;color:#145c4a;background:#e7f3eb;font:inherit}.staff-shell .finance-upload input{font-size:12px}.staff-shell .finance-review-note{overflow-wrap:anywhere}.staff-shell .field-section-heading{flex-wrap:wrap}.staff-shell .directory-coordinates{grid-template-columns:repeat(2,minmax(0,1fr))}@media(max-width:720px){.staff-header-inner{min-height:69px;padding:10px 16px}.staff-brand b{font-size:12px;max-width:200px}.staff-brand small{font-size:8px}.staff-app-mark{width:38px;height:38px;border-radius:11px}.staff-account{gap:5px}.staff-avatar{display:none}.staff-main{padding:21px 14px calc(105px + env(safe-area-inset-bottom));gap:20px}.staff-bottom-nav{border-radius:17px 17px 0 0;padding-left:10px;padding-right:10px}.staff-nav-item b{font-size:10px}.staff-welcome h1{font-size:26px}.staff-shell .engineer-ticket-card{padding:15px}.staff-shell .engineer-ticket{padding:15px}.staff-shell .engineer-report-grid{grid-template-columns:minmax(0,1fr)}.staff-shell .finance-columns{grid-template-columns:minmax(0,1fr)}.staff-shell .directory-grid{grid-template-columns:minmax(0,1fr)}.staff-shell .directory-grid:not(.has-selection)>.directory-details{display:none}.staff-shell .finance-account{padding:16px}.staff-shell .finance-workspace>.page-heading{margin:0}.staff-shell .finance-workspace>.page-heading h1{font-size:26px}.staff-shell .finance-stats .metric-card{padding:15px}.staff-shell .finance-stat-value{font-size:20px!important}.staff-shell .field-quote-lines dl{grid-template-columns:repeat(2,minmax(0,1fr))}.staff-shell .field-quote-totals{max-width:none}.staff-shell .finance-form-row{grid-template-columns:minmax(0,1fr)}.staff-shell .finance-upload{padding:20px 10px}.staff-shell .field-quote-card{padding:17px;gap:12px}.staff-shell .directory-person{gap:10px}.staff-shell .directory-details .form-stack>.button{width:100%}.staff-shell .finance-columns .form-stack>.button{width:100%}.staff-shell .finance-tabs button{font-size:11px}.staff-shell .finance-workspace .page-heading p{font-size:12px;line-height:1.7}}@media(max-width:360px){.staff-header-inner{padding:10px 12px}.staff-brand b{max-width:175px;font-size:11px}.staff-main{padding-left:10px;padding-right:10px}.staff-shell .field-quote-card{flex-direction:column}.staff-shell .field-quote-card>span:last-child{text-align:left}.staff-shell .directory-coordinates{grid-template-columns:1fr}.staff-nav-item b{font-size:9px}}@media(prefers-reduced-motion:reduce){.staff-shell *{scroll-behavior:auto!important;transition:none!important}}
+.field-login{min-height:100dvh;padding-top:calc(30px + env(safe-area-inset-top));padding-bottom:calc(30px + env(safe-area-inset-bottom))}.field-login .field-label input{min-height:50px;font-size:16px;border-radius:11px}.field-login .button{min-height:50px;border-radius:11px}.field-login-card{border-radius:20px}.staff-shell .directory-details .field-section-heading h3{overflow-wrap:anywhere;max-width:100%}.staff-shell .field-quote-view .field-section-heading h2{overflow-wrap:anywhere}.staff-shell .engineer-location-control{flex-wrap:wrap;min-width:0}.staff-shell .engineer-location-control small{overflow-wrap:anywhere;min-width:0}
+/* Keep the staff application inside its available width and height. */
+.staff-shell {
+  width: 100%; max-width: 100%; min-width: 0;
+  height: 100dvh; min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  overflow: hidden;
+  padding-bottom: 0;
+}
+.staff-shell .staff-header { position: relative; min-width: 0; width: 100%; }
+.staff-shell .staff-header-inner { width: 100%; min-width: 0; }
+.staff-shell .staff-brand { flex: 1; min-width: 0; }
+.staff-shell .staff-brand > span:last-child { flex: 1; min-width: 0; overflow: hidden; }
+.staff-shell .staff-brand b { max-width: 100%; min-width: 0; }
+.staff-shell .staff-account { flex: 0 0 auto; }
+.staff-shell .staff-main {
+  width: 100%; max-width: 1000px; height: 100%; min-width: 0; min-height: 0;
+  margin: 0 auto; align-self: stretch; align-content: start;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-y: auto; overflow-x: hidden;
+  overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch;
+  padding-bottom: 28px;
+}
+.staff-shell .staff-bottom-nav {
+  position: relative; inset: auto; transform: none;
+  width: 100%; max-width: 1000px; min-width: 0; margin: 0 auto;
+  padding-bottom: calc(10px + env(safe-area-inset-bottom));
+}
+.staff-shell .staff-main > *,
+.staff-shell .customer-directory,
+.staff-shell .directory-grid,
+.staff-shell .directory-list,
+.staff-shell .directory-details,
+.staff-shell .finance-workspace,
+.staff-shell .finance-account,
+.staff-shell .finance-columns,
+.staff-shell .finance-columns > section,
+.staff-shell .form-stack,
+.staff-shell .field-label,
+.staff-shell .field-section-heading > div,
+.staff-shell .finance-heading > div,
+.staff-shell .staff-welcome {
+  min-width: 0; max-width: 100%;
+}
+.staff-shell .directory-grid { grid-template-columns: minmax(0, 1fr); }
+.staff-shell .directory-grid:not(.has-selection) > .directory-details { display: none; }
+.staff-shell .directory-grid.has-selection > .directory-list { display: none; }
+.staff-shell .customer-directory > .field-section-heading { display: none; }
+.staff-shell .staff-welcome h1,
+.staff-shell .staff-welcome p,
+.staff-shell .field-section-heading h2,
+.staff-shell .field-section-heading p {
+  max-width: 100%; min-width: 0; white-space: normal; overflow-wrap: anywhere;
+}
+.staff-shell .field-label input,
+.staff-shell .field-label select,
+.staff-shell .field-label textarea {
+  display: block; width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box;
+}
+.staff-shell .directory-person > span:first-child { min-width: 0; flex: 1; }
+.staff-shell .directory-count { gap: 10px; flex-wrap: wrap; }
+.staff-shell .staff-nav-item { min-width: 0; }
+.staff-shell .staff-nav-item b { max-width: 100%; white-space: normal; text-align: center; }
+.staff-shell .finance-columns { grid-template-columns: minmax(0, 1fr); }
+.staff-shell .finance-form-row { grid-template-columns: minmax(0, 1fr); }
+.staff-shell .directory-details .form-stack { gap: 16px; }
+@media (max-width: 720px) {
+  .staff-shell .staff-main { padding: 20px 14px 28px; }
+  .staff-shell .staff-welcome h1 { font-size: 25px; }
+}
+.staff-shell.staff-shell-login .staff-main{max-width:520px}
+/* Staff finance controls must remain visible on narrow phones. */
+.staff-shell .finance-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  overflow: visible;
+  gap: 8px;
+}
+.staff-shell .finance-tabs button {
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  margin: 0;
+}
+.staff-shell .finance-tabs .finance-refresh {
+  grid-column: 2;
+  justify-self: end;
+  width: 44px;
+}
+
+/* Shared responsive layout for every authenticated staff screen. */
+body.staff-app-active { min-width: 0; overflow: hidden; }
+.field-app.staff-shell {
+  height: var(--staff-viewport-height, 100vh);
+  height: var(--staff-viewport-height, 100dvh);
+  min-height: 0;
+  max-inline-size: 100%;
+  grid-template-rows: max-content minmax(0, 1fr) max-content;
+}
+.staff-shell.staff-shell-login { grid-template-rows: max-content minmax(0, 1fr); }
+.staff-shell :where(section, article, form, fieldset, details, dl, label) { min-inline-size: 0; }
+.staff-shell :where(h1, h2, h3, p, small, b, strong, dd, a, summary) { overflow-wrap: anywhere; }
+.staff-shell :where(img, video, canvas) { max-inline-size: 100%; }
+.staff-shell :where(input, select, textarea) { max-inline-size: 100%; }
+.staff-shell .staff-main { scroll-padding-block: 20px; scrollbar-gutter: stable; }
+.staff-shell .staff-main :where(input, textarea, select, button) { scroll-margin-block: 20px; }
+.staff-shell .staff-bottom-nav { gap: 2px; padding-inline: max(6px, env(safe-area-inset-left)) max(6px, env(safe-area-inset-right)); }
+.staff-shell .staff-nav-item { padding: 4px 2px; gap: 4px; min-height: 56px; align-content: start; }
+.staff-shell .staff-nav-item > span { width: min(100%, 56px); }
+.staff-shell .staff-nav-item b { font-size: 11px; line-height: 1.25; overflow-wrap: normal; word-break: normal; }
+.staff-shell .button { white-space: normal; height: auto; font-size: 13px; text-align: center; }
+.staff-shell .field-label input,
+.staff-shell .field-label select,
+.staff-shell .field-label textarea,
+.staff-shell .finance-date-filter input,
+.staff-shell input[type=file],
+.staff-shell .finance-upload input { font-size: 16px; }
+.staff-shell .field-section-heading,
+.staff-shell .finance-heading,
+.staff-shell .engineer-ticket-meta,
+.staff-shell .engineer-ticket-actions,
+.staff-shell .finance-record header { flex-wrap: wrap; gap: 12px; }
+.staff-shell .engineer-ticket-list,
+.staff-shell .engineer-service-report,
+.staff-shell .engineer-report-submitted,
+.staff-shell .payment-columns,
+.staff-shell .payment-details,
+.staff-shell .payment-record { min-width: 0; max-width: 100%; }
+.staff-shell .engineer-report-heading > svg { flex-shrink: 0; }
+.staff-shell .engineer-ticket-actions .button { flex: 1 1 140px; }
+.staff-shell .finance-date-filter { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
+.staff-shell .finance-date-filter label { min-width: 0; }
+.staff-shell .finance-date-filter .button { grid-column: 1 / -1; }
+.staff-shell .field-quote-lines dl { grid-template-columns: repeat(auto-fit, minmax(min(110px, 100%), 1fr)); }
+.staff-shell .field-quote-totals { max-width: 100%; }
+.staff-shell .field-quote-totals > div { gap: 12px; flex-wrap: wrap; }
+.staff-shell .staff-welcome h1 { font-size: clamp(23px, 4.5vw, 30px); }
+@media (max-width: 480px) {
+  .staff-shell .staff-main { padding: 18px 12px 24px; }
+  .staff-shell .staff-header-inner { padding-inline: 12px; gap: 8px; }
+  .staff-shell .staff-brand { gap: 8px; }
+  .staff-shell .staff-brand b { white-space: normal; line-height: 1.3; }
+  .staff-shell .staff-nav-item b { font-size: 10px; }
+  .staff-shell .directory-details .field-section-heading { align-items: start; }
+  .staff-shell .directory-details .field-section-heading > h3 { flex: 1 1 130px; }
+  .staff-shell .directory-details .field-section-heading .button { padding-inline: 12px; }
+  .staff-shell .finance-stats, .staff-shell .payment-metrics { gap: 8px; }
+  .staff-shell .finance-stat-value, .staff-shell .payment-metrics b { font-size: 18px !important; }
+}
+@media (min-width: 900px) {
+  .staff-shell .directory-grid.has-selection { grid-template-columns: minmax(250px, .8fr) minmax(0, 1.2fr); }
+  .staff-shell .directory-grid.has-selection > .directory-list { display: block; }
+  .staff-shell .finance-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .staff-shell .finance-form-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .staff-shell .finance-date-filter { width: auto; }
+}
+@media (max-width: 360px) {
+  .staff-shell .staff-nav-item b { font-size: 9px; }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  .staff-shell .staff-header-inner { min-height: 54px; padding-block: 6px; }
+  .staff-shell .staff-bottom-nav { padding-block: 4px max(4px, env(safe-area-inset-bottom)); }
+  .staff-shell .staff-nav-item { min-height: 44px; grid-template-columns: auto minmax(0, 1fr); align-items: center; align-content: center; gap: 6px; }
+  .staff-shell .staff-nav-item > span { width: 34px; height: 28px; }
+  .staff-shell .staff-main { padding-block: 12px 20px; }
+}
