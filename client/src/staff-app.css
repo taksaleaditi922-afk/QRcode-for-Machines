@@ -168,3 +168,4 @@ body.staff-app-active { min-width: 0; overflow: hidden; }
   .staff-shell .staff-nav-item > span { width: 34px; height: 28px; }
   .staff-shell .staff-main { padding-block: 12px 20px; }
 }
+.staff-shell .sales-cart-row input{font-size:16px;min-height:44px;max-width:100%}.staff-shell .sales-workspace{min-width:0}.staff-shell .sales-workspace .sales-compose{grid-template-columns:minmax(0,1fr)}.staff-shell .sales-workspace .sales-panel{padding:16px}.staff-shell .sales-workspace .sales-tabs{display:none}.staff-shell .sales-workspace .sales-stats{grid-template-columns:repeat(2,minmax(0,1fr))}

@@ -1,4 +1,4 @@
-import { SalesCustomer } from './sales-models.js';
+import { SalesCustomer, SalesOrder } from './sales-models.js';
 import { verifiedMachineSession, phoneHash, phoneKey, customerDetails } from './qr/scan-service.js';
 import { deleteCustomer } from './customer-delete.js';
 import { Router } from 'express';
@@ -165,7 +165,7 @@ router.post('/auth/customer/verify', [body('mobile').matches(/^\+?[0-9\s-]{10,16
 router.post('/auth/customer/access/otp', (_req, res) => res.status(410).json({ message: 'Use /api/scan/otp with the QR or machine code.' }));
 router.post('/auth/customer/access/verify', (_req, res) => res.status(410).json({ message: 'Use /api/scan/verify to verify the QR owner.' }));
 router.get('/machines/lookup/:machineCode', authenticate, [param('machineCode').isAlphanumeric(), validate], asyncHandler(async (req, res) => {
-  const machine = await Machine.findOne({ machineCode: req.params.machineCode.toUpperCase() }).select('machineCode status productType model serialNumber').lean();
+  const machine = await Machine.findOne({ machineCode: req.params.machineCode.toUpperCase() }).select('machineCode status productType model serialNumber salesCustomer registeredCustomer').lean();
   if (!machine) return res.status(404).json({ message: 'Machine not found.' });
   if (['machine-customer', 'machine-enrollment'].includes(req.user.role)) {
     const verified = await verifiedMachineSession(req.user, req.user.role === 'machine-enrollment');
@@ -173,7 +173,22 @@ router.get('/machines/lookup/:machineCode', authenticate, [param('machineCode').
   } else if (!['admin','service','sales','engineer'].includes(req.user.role)) return res.status(403).json({ message: 'Verify your identity before opening machine details.' });
   const installation = await Installation.findOne({ machine: machine._id }).select('customerName customerMobile installationDate serialNumber siteAddress serviceReport.engineerRemark').lean();
   const customer = await Customer.findOne({ machine: machine._id, deletedAt: null }).select('name mobile address email').lean();
-  res.set('Cache-Control', 'private, no-store'); res.json({ machine, installation, customer, ...(['admin','service','sales','engineer'].includes(req.user.role) && customer ? { details: await customerDetails('registered', customer._id, true) } : {}) });
+  let linkedCustomer = null;
+  if (['admin','service','sales','engineer'].includes(req.user.role)) {
+    const linked = machine.salesCustomer ? await SalesCustomer.findOne({ _id: machine.salesCustomer, deletedAt: null }).select('name mobile address ownerName managerName managerMobile') : machine.registeredCustomer ? await Customer.findOne({ _id: machine.registeredCustomer, deletedAt: null }).select('name mobile address ownerName managerName managerMobile') : null;
+    if (linked) linkedCustomer = { id: linked.id, name: linked.name, mobile: linked.mobile, address: linked.address, ownerName: linked.ownerName, managerName: linked.managerName, managerMobile: linked.managerMobile };
+  }
+  delete machine.salesCustomer; delete machine.registeredCustomer;
+  res.set('Cache-Control', 'private, no-store'); res.json({ machine, installation, customer, ...(linkedCustomer ? { linkedCustomer } : {}), ...(['admin','service','sales','engineer'].includes(req.user.role) && customer ? { details: await customerDetails('registered', customer._id, true) } : {}) });
+}));
+router.post('/engineer/installation/start', authenticate, allowRoles('engineer'), [body('machineCode').isAlphanumeric().isLength({ max: 128 }), validate], asyncHandler(async (req, res) => {
+  const code = req.body.machineCode.toUpperCase();
+  const machine = await Machine.findOne({ machineCode: code });
+  if (!machine) return res.status(404).json({ message: 'Machine not found.' });
+  if (machine.status !== 'generated') return res.status(409).json({ message: 'Installation is already completed.' });
+  const engineer = await Engineer.findOneAndUpdate({ _id: req.user.id, active: true, $or: [{ pendingInstallation: null }, { pendingInstallation: code }] }, { $set: { pendingInstallation: code } }, { new: true });
+  if (!engineer) return res.status(409).json({ message: 'Finish your pending installation first.' });
+  res.json({ machineCode: code });
 }));
 router.post('/machines/generate', authenticate, allowRoles('admin'), [body('quantity').isInt({ min: 1, max: 500 }), validate], asyncHandler(async (req, res) => {
   const quantity = Number(req.body.quantity);
@@ -202,6 +217,7 @@ router.get('/machines', authenticate, allowRoles('admin', 'service'), asyncHandl
 router.delete('/machines/:id', authenticate, allowRoles('admin'), [param('id').isMongoId(), validate], asyncHandler(async (req, res) => {
   const machine = await Machine.findById(req.params.id).select('_id');
   if (!machine) return res.status(404).json({ message: 'Machine not found.' });
+  if (await SalesOrder.exists({ machines: machine._id })) return res.status(409).json({ message: 'This machine belongs to a sales order. It cannot be deleted because its QR and installation handoff must be retained.' });
   await Promise.all([
     Ticket.deleteMany({ machine: machine._id }),
     Customer.deleteMany({ machine: machine._id }),
@@ -248,10 +264,12 @@ router.post('/installations', authenticate, allowRoles('admin', 'service', 'engi
   const machine = await Machine.findOne({ machineCode: req.body.machineCode.toUpperCase() });
   if (!machine) return res.status(404).json({ message: 'Machine not found.' });
   if (machine.status !== 'generated') return res.status(409).json({ message: 'Installation has already been recorded for this machine.' });
+  const linkedCustomer = machine.salesCustomer ? await SalesCustomer.findOne({ _id: machine.salesCustomer, deletedAt: null }) : machine.registeredCustomer ? await Customer.findOne({ _id: machine.registeredCustomer, deletedAt: null }) : null;
+  if ((machine.salesCustomer || machine.registeredCustomer) && !linkedCustomer) return res.status(409).json({ message: 'The customer linked to this order is no longer active. Contact admin.' });
   const installation = await Installation.create({
     machine: machine._id, engineer: req.user.role === 'engineer' ? req.user.id : undefined, engineerName: req.user.name,
     installationDate: req.body.installationDate || new Date(), siteAddress: req.body.siteAddress, location: req.body.location,
-    customerName: req.body.customerName, customerMobile: req.body.customerMobile.replace(/\D/g, ''),
+    customerName: linkedCustomer?.name || req.body.customerName, customerMobile: (linkedCustomer?.mobile || req.body.customerMobile).replace(/\D/g, ''),
     serialNumber: req.body.serialNumber, model: req.body.model, productType: req.body.productType,
     commissioningNotes: req.body.commissioningNotes, checklist: req.body.checklist || checklistDefaults.map((label) => ({ label, complete: true })),
     photos: req.body.photos || [],
@@ -386,6 +404,19 @@ router.post('/tickets', customerMachine, [
 router.get('/tickets/mine', customerMachine, asyncHandler(async (req, res) => {
   const tickets = await Ticket.find({ machine: req.customerMachine }).select('ticketNumber issueCategory description priority status statusHistory createdAt updatedAt').sort({ createdAt: -1 }).lean();
   res.json({ items: tickets });
+}));
+
+router.get('/engineer/attendance', authenticate, allowRoles('engineer'), asyncHandler(async (req, res) => {
+  if (!(await Engineer.exists({ _id: req.user.id, active: true }))) return res.status(403).json({ message: 'Your engineer account is not active.' });
+  const [installations, tickets] = await Promise.all([
+    Installation.find({ engineer: req.user.id, 'serviceReport.attendancePhoto.url': { $exists: true } }).select('customerName serialNumber serviceReport location createdAt').sort({ createdAt: -1 }).limit(100).lean(),
+    Ticket.find({ assignedEngineer: req.user.id, 'serviceReport.attendancePhoto.url': { $exists: true } }).select('ticketNumber serviceReport updatedAt').sort({ updatedAt: -1 }).limit(100).lean()
+  ]);
+  const items = [
+    ...installations.map(i => ({ id: `installation-${i._id}`, type: 'Installation', customerName: i.customerName, reference: i.serialNumber, at: i.serviceReport.submittedAt || i.createdAt, photo: i.serviceReport.attendancePhoto, location: i.location })),
+    ...tickets.map(t => ({ id: `service-${t._id}`, type: 'Service', reference: t.ticketNumber, at: t.serviceReport.submittedAt || t.updatedAt, photo: t.serviceReport.attendancePhoto, location: t.serviceReport.location }))
+  ].sort((a, b) => new Date(b.at) - new Date(a.at)).slice(0, 100);
+  res.json({ items });
 }));
 
 router.get('/engineer/tickets', authenticate, allowRoles('engineer'), asyncHandler(async (req, res) => {

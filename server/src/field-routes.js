@@ -1,3 +1,5 @@
+import customerImport from './customer-import.js';
+import { customerValidators } from './customer-validation.js';
 import { deleteCustomer } from './customer-delete.js';
 import { Router } from 'express';
 import { body, param } from 'express-validator';
@@ -8,6 +10,7 @@ import { config } from './config.js';
 import { authenticate, asyncHandler, validate } from './middleware.js';
 import { customerChange } from './customer-history.js';
 const router = Router();
+router.use('/field/customers/import', customerImport);
 const fail = (message, status) => Object.assign(new Error(message), { status });
 router.post('/auth/sales/login', [body('email').isEmail().normalizeEmail(), body('password').isLength({ min: 1, max: 128 }), validate], asyncHandler(async (req, res) => {
   const user = await User.findOne({ email: req.body.email, role: 'sales' });
@@ -31,7 +34,7 @@ router.get('/field/customers', asyncHandler(async (_req, res) => {
   res.json({ items: [...crm.map(c => ({ ...c.toJSON(), recordType: 'crm' })), ...registered.map(c => ({ ...c.toJSON(), version: c.__v || 0, recordType: 'registered' }))] });
 }));
 const identity = [param('type').isIn(['crm', 'registered']), param('id').isMongoId(), validate];
-router.patch('/field/customers/:type/:id', identity, [body('version').isInt({ min: 0 }), body('name').trim().isLength({ min: 2, max: 150 }), body('mobile').matches(/^\+?[\d\s-]{10,16}$/), body('address').trim().isLength({ min: 5, max: 1000 }), body('location.latitude').optional().isFloat({ min: -90, max: 90 }), body('location.longitude').optional().isFloat({ min: -180, max: 180 }), body('grade').optional().isIn(['A', 'B', 'C']), body('creditDays').optional().isInt({ min: 0, max: 365 }), body('creditLimit').optional().isFloat({ min: 0, max: 100000000 }), body('email').optional({ values: 'falsy' }).isEmail(), body('ownerName').optional().isString().isLength({ max: 150 }), body('managerName').optional().isString().isLength({ max: 150 }), body('managerMobile').optional({ values: 'falsy' }).matches(/^\+?[\d\s-]{10,16}$/), validate], asyncHandler(async (req, res) => {
+router.patch('/field/customers/:type/:id', identity, [...customerValidators({ edit: true }), validate], asyncHandler(async (req, res) => {
   if (!['admin', 'sales'].includes(req.fieldUser.role)) throw fail('Customer editing is available to sales and admin only.', 403);
   const crm = req.params.type === 'crm'; const Model = crm ? SalesCustomer : Customer;
   const record = await Model.findOne({ _id: req.params.id, deletedAt: null }); if (!record) throw fail('Customer not found.', 404);
@@ -58,6 +61,6 @@ router.get('/field/customers/:type/:id/history', identity, asyncHandler(async (r
 router.get('/field/quotations', asyncHandler(async (req, res) => {
   if (!['admin', 'sales'].includes(req.fieldUser.role)) throw fail('Sales access required.', 403);
   const admins = await User.find({ role: 'admin' }).distinct('_id');
-  res.json({ items: await Quotation.find({ $or: [{ createdByRole: 'admin' }, { createdByRole: { $exists: false }, salesperson: { $in: admins } }] }).sort({ createdAt: -1 }) });
+  res.json({ items: await Quotation.find({ deletedAt: null, $or: [{ createdByRole: 'admin' }, { createdByRole: { $exists: false }, salesperson: { $in: admins } }] }).sort({ createdAt: -1 }) });
 }));
 export default router;

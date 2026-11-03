@@ -2,7 +2,7 @@ import { Router } from 'express';
 import mongoose from 'mongoose';
 import { PaymentSale, Payment } from './payment-models.js';
 import { SalesCustomer } from './sales-models.js';
-import { User } from './models.js';
+import { User, Customer } from './models.js';
 import { authenticate, allowRoles, asyncHandler } from './middleware.js';
 import { config } from './config.js';
 import { fail, id, parse, saleInput, paymentInput, refundInput, dateFilter, signatureValid, paymentStatus } from './payment-domain.js';
@@ -67,21 +67,23 @@ export const paymentWebhook = asyncHandler(async (req, res) => {
 });
 
 router.use(['/sales', '/payments', '/payment-options', '/admin/revenue', '/me/revenue'], authenticate, allowRoles('admin', 'sales'));
-router.get('/payment-options', asyncHandler(async (req, res) => res.json({ customers: await SalesCustomer.find({ deletedAt: null }).select('name mobile'), staff: req.user.role === 'admin' ? await User.find({ role: 'sales' }).select('name') : [], onlineAvailable: Boolean(config.razorpayKeyId && config.razorpayKeySecret && config.razorpayWebhookSecret) })));
+router.get('/payment-options', asyncHandler(async (req, res) => res.json({ customers: [...(await SalesCustomer.find({ deletedAt: null }).select('name mobile')).map(c => ({ ...c.toJSON(), recordType: 'crm' })), ...(await Customer.find({ deletedAt: null }).select('name mobile')).map(c => ({ ...c.toJSON(), recordType: 'registered' }))], staff: req.user.role === 'admin' ? await User.find({ role: 'sales' }).select('name') : [], onlineAvailable: Boolean(config.razorpayKeyId && config.razorpayKeySecret && config.razorpayWebhookSecret) })));
 router.post('/sales', asyncHandler(async (req, res) => {
   const data = parse(saleInput, req.body); const salespersonId = req.user.role === 'admin' ? data.salespersonId : req.user.id;
   if (!salespersonId || req.user.role === 'sales' && data.salespersonId && data.salespersonId !== req.user.id) throw fail('Select the assigned salesperson.', 403);
-  if (!await User.exists({ _id: salespersonId, role: 'sales' }) || !await SalesCustomer.exists({ _id: data.customerId, deletedAt: null })) throw fail('Active salesperson and customer required.');
+  const CustomerModel = data.customerType === 'registered' ? Customer : SalesCustomer;
+  if (!await User.exists({ _id: salespersonId, role: 'sales' }) || !await CustomerModel.exists({ _id: data.customerId, deletedAt: null })) throw fail('Active salesperson and customer required.');
   const filter = { salespersonId, requestId: data.requestId }; let sale = await PaymentSale.findOne(filter);
-  if (sale && (String(sale.customerId) !== data.customerId || sale.product !== data.product || sale.totalAmount !== data.totalAmount)) throw fail('Request ID was already used for another sale.', 409);
-  if (!sale) { try { sale = await PaymentSale.create({ ...data, salespersonId, audit: [event(req, 'created')] }); } catch (e) { if (e.code === 11000) throw fail('Sale request already processed. Refresh.', 409); throw e; } }
+  if (sale && (String(sale.customerId) !== data.customerId || (sale.customerType || 'crm') !== data.customerType || sale.product !== data.product || sale.totalAmount !== data.totalAmount)) throw fail('Request ID was already used for another sale.', 409);
+  if (!sale) { try { sale = await PaymentSale.create({ ...data, customerModel: CustomerModel.modelName, salespersonId, audit: [event(req, 'created')] }); } catch (e) { if (e.code === 11000) throw fail('Sale request already processed. Refresh.', 409); throw e; } }
   const netPaid = await paid(sale._id); res.status(201).json({ ...sale.toObject(), netPaid, paymentStatus: paymentStatus(sale.totalAmount, netPaid) });
 }));
 router.get('/sales', asyncHandler(async (req, res) => {
   const sales = await PaymentSale.find(own(req)).populate('customerId', 'name mobile').populate('salespersonId', 'name').sort({ createdAt: -1 }).limit(200);
-  const balances = await Payment.aggregate([{ $match: { saleId: { $in: sales.map(s => s._id) }, status: { $in: ['confirmed', 'refunded'] } } }, { $group: { _id: '$saleId', amount: { $sum: { $subtract: ['$amount', { $sum: '$refunds.amount' }] } } } }]);
+  const balances = await Payment.aggregate([{ $match: { saleId: { $in: sales.map(s => s._id) }, status: { $in: ['pending', 'confirmed', 'refunded'] } } }, { $group: { _id: '$saleId', amount: { $sum: { $cond: [{ $in: ['$status', ['confirmed', 'refunded']] }, { $subtract: ['$amount', { $sum: '$refunds.amount' }] }, 0] } }, approvalPending: { $sum: { $cond: [{ $and: [{ $eq: ['$status', 'pending'] }, { $ne: ['$method', 'online'] }] }, '$amount', 0] } } } }]);
   const amounts = new Map(balances.map(row => [String(row._id), row.amount]));
-  const items = sales.map(sale => { const netPaid = amounts.get(sale.id) || 0; return { ...sale.toObject(), netPaid, balance: Math.max(0, sale.totalAmount - netPaid), paymentStatus: paymentStatus(sale.totalAmount, netPaid) }; }); res.json({ items });
+  const pending = new Map(balances.map(row => [String(row._id), row.approvalPending]));
+  const items = sales.map(sale => { const netPaid = amounts.get(sale.id) || 0; return { ...sale.toObject(), approvalPending: pending.get(sale.id) || 0, netPaid, balance: Math.max(0, sale.totalAmount - netPaid), paymentStatus: paymentStatus(sale.totalAmount, netPaid) }; }); res.json({ items });
 }));
 router.get('/sales/:id/payments', asyncHandler(async (req, res) => { const sale = await findSale(req); res.json({ items: await Payment.find({ saleId: sale._id }).sort({ createdAt: -1 }) }); }));
 router.get('/payments/:id/checkout', asyncHandler(async (req, res) => {

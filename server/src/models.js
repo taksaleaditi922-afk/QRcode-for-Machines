@@ -32,6 +32,7 @@ const serviceReportSchema = new Schema({
 }, { _id: false });
 const machineSchema = new Schema({
   salesCustomer: { type: Schema.Types.ObjectId, ref: 'SalesCustomer' },
+  registeredCustomer: { type: Schema.Types.ObjectId, ref: 'Customer', index: true },
   salesperson: { type: Schema.Types.ObjectId, ref: 'User' },
   quotation: { type: Schema.Types.ObjectId, ref: 'Quotation' },
   machineCode: { type: String, unique: true, required: true, index: true },
@@ -84,6 +85,7 @@ const ticketSchema = new Schema({
 }, { timestamps: true });
 ticketSchema.index({ createdAt: -1 });
 const engineerSchema = new Schema({
+  pendingInstallation: String,
   name: { type: String, required: true },
   mobile: { type: String, required: true, unique: true },
   passwordHash: String,

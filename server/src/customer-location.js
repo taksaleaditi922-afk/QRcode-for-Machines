@@ -36,7 +36,7 @@ export function customerLocation(schema) {
       const geo = point(this.location);
       if (geo) { this.geoLocation = geo; this.locationSource = 'gps'; this.geocodingStatus = 'located'; return; }
     }
-    if (this.isModified('address') && this.locationSource !== 'gps') {
+    if (this.isModified('address') && this.locationSource !== 'gps' && !this.$locals.skipImportGeocoding) {
       const result = await geocode(this.address, { key: process.env.NODE_TEST_CONTEXT ? '' : config.googleMapsKey });
       this.geoLocation = result.geo; this.locationSource = result.source; this.geocodingStatus = result.status;
     }

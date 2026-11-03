@@ -3,7 +3,7 @@ import { z } from 'zod';
 export const fail = (message, status = 422) => Object.assign(new Error(message), { status });
 export const id = z.string().regex(/^[a-f\d]{24}$/i);
 export const amount = z.number().positive().max(100000000).refine(n => Math.abs(n * 100 - Math.round(n * 100)) < 0.00001, 'Use at most two decimal places.').transform(n => Math.round(n * 100));
-export const saleInput = z.object({ requestId: z.string().uuid(), salespersonId: id.optional(), customerId: id, product: z.string().trim().min(1).max(500), totalAmount: amount });
+export const saleInput = z.object({ requestId: z.string().uuid(), salespersonId: id.optional(), customerId: id, customerType: z.enum(['crm', 'registered']).default('crm'), product: z.string().trim().min(1).max(500), totalAmount: amount });
 export const paymentInput = z.object({ requestId: z.string().uuid(), amount, method: z.enum(['cash', 'UPI', 'bank transfer', 'cheque', 'online']), reference: z.string().trim().max(200).default('') }).refine(v => v.method === 'cash' || v.method === 'online' || v.reference.length > 0, 'A payment reference is required.');
 export const refundInput = z.object({ requestId: z.string().uuid(), amount, reason: z.string().trim().min(3).max(500) });
 export function parse(schema, value) { const result = schema.safeParse(value); if (!result.success) throw fail(result.error.issues[0].message); return result.data; }

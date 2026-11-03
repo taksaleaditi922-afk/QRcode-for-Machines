@@ -1,4 +1,4 @@
-import { User, Engineer } from './models.js';
+import { User, Engineer, Machine, Installation } from './models.js';
 import jwt from 'jsonwebtoken';
 import { validationResult } from 'express-validator';
 import { config } from './config.js';
@@ -18,9 +18,20 @@ export async function authenticate(req, res, next) {
       if (!user) return res.status(401).json({ message: 'Account no longer exists. Sign in again.' });
       req.user.role = user.role; req.user.name = user.name;
     } else if (req.user.role === 'engineer') {
-      const engineer = await Engineer.findOne({ _id: req.user.id, active: true }).select('name');
+      const engineer = await Engineer.findOne({ _id: req.user.id, active: true }).select('name pendingInstallation');
       if (!engineer) return res.status(403).json({ message: 'An active engineer account is required.' });
       req.user.name = engineer.name;
+      if (engineer.pendingInstallation) {
+        const code = engineer.pendingInstallation;
+        const machine = await Machine.findOne({ machineCode: code }).select('_id status');
+        const completed = machine && machine.status !== 'generated' && await Installation.exists({ machine: machine._id });
+        if (completed) await Engineer.updateOne({ _id: engineer._id, pendingInstallation: code }, { $unset: { pendingInstallation: 1 } });
+        else {
+          const path = req.originalUrl.split('?')[0].replace(/^\/api/, '');
+          const allowed = (req.method === 'GET' && path.toLowerCase() === '/machines/lookup/' + code.toLowerCase()) || (req.method === 'POST' && ['/installations', '/uploads', '/uploads/invoice', '/engineer/installation/start'].includes(path));
+          if (!allowed || (['/installations', '/engineer/installation/start'].includes(path) && req.body.machineCode?.toUpperCase() !== code)) return res.status(423).json({ message: 'Complete the pending installation before opening other sections.', installationRequired: code });
+        }
+      }
     } else if (!['machine-customer', 'machine-enrollment', 'qr-customer', 'verified-customer'].includes(req.user.role)) {
       return res.status(403).json({ message: 'This session role is not permitted.' });
     }

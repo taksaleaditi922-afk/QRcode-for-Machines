@@ -1,3 +1,4 @@
+import EngineerMenu from './EngineerMenu.jsx';
 import { PaymentRevenue } from './SalesPayments.jsx';
 import CustomerVerification from './qr/CustomerVerification.jsx';
 import ScanDetails from './qr/ScanDetails.jsx';
@@ -43,9 +44,11 @@ export default function App() {
     <Route path="/sales/quotations" element={<FieldPortal quotations />} />
     <Route path="/sales/payments" element={<FieldPortal payments />} />
     <Route path="/sales/nearby" element={<FieldPortal nearby />} />
-    <Route path="/engineer/nearby" element={<FieldPortal engineer nearby />} />
+    <Route path="/engineer/nearby" element={<Navigate to="/engineer" replace />} />
     <Route path="/sales/expenses" element={<FieldPortal expenses />} />
-    <Route path="/engineer/customers" element={<FieldPortal engineer />} />
+    <Route path="/engineer/customers" element={<Navigate to="/engineer" replace />} />
+    <Route path="/engineer/installation" element={<FieldPortal engineer installation />} />
+    <Route path="/engineer/attendance" element={<FieldPortal engineer attendance />} />
     <Route path="/engineer/expenses" element={<FieldPortal engineer expenses />} />
     <Route path="/m/:machineCode" element={<MachinePage />} />
     <Route path="/m/:machineCode/customer" element={<MachinePage customerPortal />} />
@@ -145,6 +148,8 @@ function EngineerTicketPortal() {
     try { return JSON.parse(localStorage.getItem('engineer-user')); } catch { return null; }
   });
   const [token, setToken] = useState(() => localStorage.getItem('engineer-token') || '');
+  const [verifiedToken, setVerifiedToken] = useState('');
+  const verifiedEngineer = Boolean(token && verifiedToken === token);
   const [tickets, setTickets] = useState([]);
   const [notes, setNotes] = useState({});
   const [reports, setReports] = useState({});
@@ -176,18 +181,19 @@ function EngineerTicketPortal() {
 
   const loadTickets = useCallback(async (authToken) => {
     const data = await request('/engineer/tickets', { headers: { Authorization: `Bearer ${authToken}` } });
-    setTickets(data.items);
+    setTickets(data.items); setVerifiedToken(authToken);
   }, []);
 
   useEffect(() => {
     if (!token) return;
     loadTickets(token).catch((exception) => {
       setError(exception.message);
-      if (exception.message.includes('session has expired') || exception.message.includes('Sign in')) {
+      setVerifiedToken('');
+      if ([401, 403].includes(exception.status) || exception.message.includes('session has expired') || exception.message.includes('Sign in')) {
         localStorage.removeItem('engineer-token');
         localStorage.removeItem('engineer-user');
         setToken('');
-        setEngineer(null);
+        setEngineer(null); setTickets([]);
       }
     });
   }, [token, loadTickets]);
@@ -306,8 +312,8 @@ function EngineerTicketPortal() {
     setToken(''); setEngineer(null); setTickets([]); setPassword(''); setNotice('You have signed out.');
   }
 
-  return <FieldAppShell role="engineer" user={engineer} active="jobs" onLogout={token ? signOut : undefined} hideNavigation={!token}>
-    <div className="staff-welcome"><span className="eyebrow">{token ? `HELLO, ${engineer?.name?.split(' ')[0]?.toUpperCase() || 'ENGINEER'}` : 'ENGINEER SIGN IN'}</span><h1>{token ? 'Let’s get to work.' : 'Your field workspace.'}</h1><p>{token ? 'Your assigned jobs, customer details and expense claims, ready wherever work takes you.' : 'Sign in to manage your service calls, customers and expense claims.'}</p>{token && <div className="staff-job-summary"><span>{tickets.filter(t => !['Resolved', 'Closed'].includes(t.status)).length} active jobs</span><span>{tickets.filter(t => ['Resolved', 'Closed'].includes(t.status)).length} completed</span></div>}</div>
+  return <FieldAppShell role="engineer" user={verifiedEngineer ? engineer : null} active="jobs" onLogout={token ? signOut : undefined} hideNavigation={!verifiedEngineer}>
+    <div className="staff-welcome"><span className="eyebrow">{token ? `HELLO, ${engineer?.name?.split(' ')[0]?.toUpperCase() || 'ENGINEER'}` : 'ENGINEER SIGN IN'}</span><h1>{token ? 'Let’s get to work.' : 'Your field workspace.'}</h1><p>{token ? 'Your assigned jobs and expense claims, ready wherever work takes you.' : 'Sign in to manage your service calls and expense claims.'}</p>{token && <div className="staff-job-summary"><span>{tickets.filter(t => !['Resolved', 'Closed'].includes(t.status)).length} active jobs</span><span>{tickets.filter(t => ['Resolved', 'Closed'].includes(t.status)).length} completed</span></div>}</div>
     <div className="public-card engineer-ticket-card">
       {!token ? <form className="form-stack compact" onSubmit={signInEngineer}>
         <div className="flow-heading"><span className="step-counter">ENGINEER VERIFICATION</span><strong>Sign in to your assignments</strong></div>
@@ -316,7 +322,7 @@ function EngineerTicketPortal() {
         {error && <div className="alert-error" role="alert">{error}</div>}
         {notice && <div className="info-note" role="status">{notice}</div>}
         <button className="button button-primary button-full" disabled={busy || !mobile.trim() || !password}>{busy ? 'Signing in…' : 'Sign in and view assignments'} <ArrowRight size={16} /></button>
-      </form> : <div className="engineer-ticket-list">
+      </form> : !verifiedEngineer ? <PageLoader /> : <div className="engineer-ticket-list">
 
         {error && <div className="alert-error" role="alert">{error}</div>}
         {notice && <div className="info-note" role="status">{notice}</div>}
@@ -402,6 +408,7 @@ function MachinePage({ engineerPortal = false, customerPortal = false }) {
     }).finally(() => { if (!c.signal.aborted) setLoading(false); });
     return () => c.abort();
   }, [machineCode, customerPortal, engineerPortal, authToken]);
+  if (!authToken && engineerPortal) return <PublicShell label="ENGINEER INSTALLATION"><div className="public-card machine-card"><EngineerFlow machine={{ machineCode: machineCode.toUpperCase() }} /></div></PublicShell>;
   if (!authToken) return <PublicShell label="VERIFY QR ACCESS"><div className="public-card machine-card">{error && <div className="alert-error">{error}</div>}<CustomerVerification code={machineCode} legacy onVerified={token => { localStorage.setItem(`machine:${machineCode}`, token); setOwnToken(token); setError(''); }} /></div></PublicShell>;  if (loading || !error && (!machine || machine.machine.machineCode !== machineCode.toUpperCase())) return <PublicShell><div className="public-card center"><PageLoader /></div></PublicShell>;
   if (error) return <PublicShell label="QR CODE HELP"><div className="public-card center"><span className="error-icon"><QrCode size={26} /></span><span className="eyebrow">QR CODE NOT RECOGNIZED</span><h2>We couldn't find this machine</h2><p className="muted">{error}</p>{brand.supportEmail ? <a className="button button-outline" href={`mailto:${brand.supportEmail}`}><CircleHelp size={17} /> Contact support</a> : <p className="muted">Check the code or contact your machine supplier.</p>}</div></PublicShell>;
   const { machine: item, installation, customer } = machine;
@@ -420,7 +427,7 @@ function MachinePage({ engineerPortal = false, customerPortal = false }) {
         ? <RegistrationFlow machine={item} installation={installation} enrollmentToken={ownToken} onRegistered={(registeredCustomer) => { setOwnToken(localStorage.getItem(`machine:${machineCode}`)); setMachine((current) => ({ ...current, machine: { ...current.machine, status: 'registered' }, customer: registeredCustomer })); }} />
         : <div className="flow-wrap"><div className="flow-heading"><span className="step-counter">CUSTOMER CARE</span><strong>Your machine is getting ready</strong></div><p className="muted">Our installation team will finish setting up this machine before customer registration is available.</p>{brand.supportPhone ? <a className="button button-outline button-full" href={`tel:${brand.supportPhone.replace(/\s/g, '')}`}><CircleHelp size={17} /> Contact support</a> : <p className="muted">For help, contact your machine supplier.</p>}</div>;
   return <PublicShell label={portalLabel}>
-    {engineerPortal && <Link className="button button-primary" to="/engineer/expenses"><FileText size={16} /> Expense claims</Link>}
+
     <div className="public-intro"><span className="eyebrow">YOUR EQUIPMENT, CONNECTED</span><h1>Machine care,<br /><em>made simple.</em></h1><p>Machine <b>{item.machineCode}</b>{item.model ? ` · ${item.model}` : ''}</p></div>
     <div className="public-card machine-card">
       <div className="machine-card-head"><span className="machine-icon"><Factory size={20} /></span><span><small>YOUR MACHINE</small><strong>{item.productType || 'Equipment'}{item.model ? ` · ${item.model}` : ''}</strong></span><StatusPill status={item.status} /></div>
@@ -459,6 +466,7 @@ function Success({ title, text, reference, action }) {
 }
 
 function EngineerFlow({ machine }) {
+  const [linkedCustomer, setLinkedCustomer] = useState(null);
   const [stage, setStage] = useState('verify');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -471,7 +479,16 @@ function EngineerFlow({ machine }) {
   const progress = stage === 'verify' ? 33 : stage === 'details' ? 66 : 100;
   async function verify(values) {
     setBusy(true); setError('');
-    try { const data = await request('/auth/engineer/login', { method: 'POST', body: JSON.stringify({ mobile: values.mobile, password: values.password }) }); setToken(data.token); localStorage.setItem('vr1-active-role', 'engineer'); localStorage.setItem('engineer-token', data.token); localStorage.setItem('engineer-user', JSON.stringify(data.user)); setStage('details'); }
+    try {
+      const data = await request('/auth/engineer/login', { method: 'POST', body: JSON.stringify({ mobile: values.mobile, password: values.password }) });
+      const lookup = await request('/machines/lookup/' + encodeURIComponent(machine.machineCode), { headers: { Authorization: 'Bearer ' + data.token } });
+      if (lookup.machine.status !== 'generated') throw new Error('Installation is already recorded for this machine.');
+      await request('/engineer/installation/start', { method: 'POST', headers: { Authorization: 'Bearer ' + data.token }, body: JSON.stringify({ machineCode: machine.machineCode }) });
+      const customer = lookup.linkedCustomer;
+      setLinkedCustomer(customer || null);
+      form.reset({ ...form.getValues(), password: '', serialNumber: lookup.machine.serialNumber || '', productType: lookup.machine.productType || '', model: lookup.machine.model || '', customerName: customer?.name || '', customerMobile: customer?.mobile || '', siteAddress: customer?.address || '', ownerName: customer?.ownerName || '', managerName: customer?.managerName || '', managerMobile: customer?.managerMobile || '' });
+      setToken(data.token); localStorage.setItem('vr1-active-role', 'engineer'); localStorage.setItem('engineer-token', data.token); localStorage.setItem('engineer-user', JSON.stringify(data.user)); setStage('details');
+    }
     catch (exception) { setError(exception.message); } finally { setBusy(false); }
   }
   async function install(values) {
@@ -524,9 +541,9 @@ function EngineerFlow({ machine }) {
     if (saved) { try { form.reset({ ...form.getValues(), ...JSON.parse(saved) }); } catch { localStorage.removeItem(key); } }
     return () => subscription.unsubscribe();
   }, [machine.machineCode, form]);
-  if (done) return <Success title="Installation complete" text="The machine is installed and ready for customer registration." reference={done} />;
-  return <div className="flow-wrap"><div className="flow-heading"><span className="step-counter">STEP {stage === 'verify' ? '01' : '02'} OF 02</span><strong>{stage === 'verify' ? 'Engineer verification' : 'Installation details'}</strong></div><div className="progress-track"><i style={{ width: `${progress}%` }} /></div>
-    {stage === 'verify' ? <form className="form-stack compact" onSubmit={form.handleSubmit(verify)}>
+  if (done) return <><div className="installation-menu-bar"><EngineerMenu /></div><Success title="Installation complete" text="The machine is installed and ready for customer registration. You can now open other sections from the menu." reference={done} /></>;
+  return <div className="flow-wrap">{token && stage !== 'verify' && <p className="info-note" role="status">Complete and submit this installation to unlock Attendance, Expense claims and My jobs.</p>}<div className="flow-heading"><span className="step-counter">STEP {stage === 'verify' ? '01' : '02'} OF 02</span><strong>{stage === 'verify' ? 'Engineer verification' : 'Installation details'}</strong></div><div className="progress-track"><i style={{ width: `${progress}%` }} /></div>
+    {stage !== 'verify' && linkedCustomer && <section className="installation-customer-summary"><span className="eyebrow">CUSTOMER LINKED TO THIS ORDER</span><h3>{linkedCustomer.name}</h3><p>{linkedCustomer.mobile}</p><p>{linkedCustomer.address}</p></section>}{stage === 'verify' ? <form className="form-stack compact" onSubmit={form.handleSubmit(verify)}>
       <p className="muted">Sign in with the mobile number and password provided by your administrator.</p>
       <label className="field-label">Engineer mobile<input {...form.register('mobile', { required: 'Enter your mobile number.' })} inputMode="tel" autoComplete="tel" placeholder="+91 98765 43210" /></label>
       <label className="field-label">Password<input {...form.register('password', { required: 'Enter your password.' })} type="password" autoComplete="current-password" /></label>
@@ -538,7 +555,7 @@ function EngineerFlow({ machine }) {
       <div className="field-grid"><label className="field-label">Serial number<input {...form.register('serialNumber', { required: 'Serial number is required.' })} /></label><label className="field-label">Installation date<input {...form.register('installationDate', { required: true })} type="date" /></label></div>
       <div className="field-grid"><label className="field-label">Product type<input {...form.register('productType', { required: 'Product type is required.' })} /></label><label className="field-label">Model<input {...form.register('model')} /></label></div>
       <label className="field-label">Installation site address<textarea {...form.register('siteAddress', { required: 'Site address is required.' })} rows="2" placeholder="Street, city, state" /></label>
-      <div className="field-grid"><label className="field-label">Customer name<input {...form.register('customerName', { required: 'Customer name is required.' })} /></label><label className="field-label">Customer mobile<input {...form.register('customerMobile', { required: 'Mobile is required.' })} inputMode="tel" /></label></div>
+      <div className="field-grid"><label className="field-label">Customer name<input readOnly={Boolean(linkedCustomer)} {...form.register('customerName', { required: 'Customer name is required.' })} /></label><label className="field-label">Customer mobile<input readOnly={Boolean(linkedCustomer)} {...form.register('customerMobile', { required: 'Mobile is required.' })} inputMode="tel" /></label></div>
       <label className="field-label">Engineer's remark for the customer <span className="optional">OPTIONAL</span><textarea {...form.register('engineerRemark', { maxLength: { value: 2000, message: 'Keep the remark under 2000 characters.' } })} rows="3" maxLength="2000" placeholder="Add a note for the customer" /></label>
       <div className="field-grid"><label className="field-label">Training given to — name<input {...form.register('trainingRecipientName', { required: 'Training recipient name is required.' })} /></label><label className="field-label">Training recipient — mobile<input {...form.register('trainingRecipientMobile', { required: 'Training recipient mobile is required.', pattern: { value: /^\+?[0-9\s-]{10,16}$/, message: 'Enter a valid mobile number.' } })} inputMode="tel" /></label></div>
       <div className="field-grid"><label className="field-label">Manager name<input {...form.register('managerName', { required: true })} /></label><label className="field-label">Manager number<input {...form.register('managerMobile', { required: true, pattern: /^\+?[0-9\s-]{10,16}$/ })} inputMode="tel" /></label></div>
@@ -550,7 +567,7 @@ function EngineerFlow({ machine }) {
       <div className="field-grid"><label className="field-label">City<input {...form.register('city', { required: 'City is required.' })} /></label><label className="field-label">PIN code<input {...form.register('pinCode', { required: 'PIN code is required.' })} /></label></div>
       <label className="field-label">Commissioning notes <span className="optional">OPTIONAL</span><textarea {...form.register('commissioningNotes')} rows="2" placeholder="Anything the support team should know?" /></label>
       <label className="field-label">Service report <span className="optional">REQUIRED</span><textarea {...form.register('reportText', { required: 'Write the service report.', maxLength: { value: 5000, message: 'Keep the report under 5000 characters.' } })} rows="5" maxLength="5000" placeholder="Write the installation or service report here" /></label>
-      <label className="field-label upload-label"><span><Camera size={17} /> Attendance geo-tag photo <span className="optional">REQUIRED</span></span><input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" required onChange={(event) => setPhoto(event.target.files?.[0] || null)} /> <small>Take a photo at the installation site. The captured coordinates are saved with this report.</small></label>
+      <label id="installation-attendance" className="field-label upload-label"><span><Camera size={17} /> Attendance geo-tag photo <span className="optional">REQUIRED</span></span><input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" required onChange={(event) => setPhoto(event.target.files?.[0] || null)} /> <small>Take a photo at the installation site. The captured coordinates are saved with this report.</small></label>
       <label className="field-label upload-label"><span><Camera size={17} /> Installation photo <span className="optional">REQUIRED</span></span><input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" required onChange={(event) => setInstallationPhoto(event.target.files?.[0] || null)} /> <small>Take a clear photo of the installed machine.</small></label>
       <label className="field-label upload-label"><span><FileText size={17} /> Invoice copy <span className="optional">OPTIONAL · PDF</span></span><input type="file" accept="application/pdf,.pdf" onChange={(event) => setInvoiceFile(event.target.files?.[0] || null)} /> <small>Upload a PDF invoice copy, up to 10 MB.</small></label>
       {error && <div className="alert-error">{error}</div>}<button className="button button-primary button-full sticky-submit" disabled={busy}>{busy ? 'Saving installation…' : 'Complete installation'} <ArrowRight size={17} /></button>
@@ -646,7 +663,7 @@ function TicketTracker() {
 
 const navGroups = [
   { label: 'MAIN DASHBOARD', links: [{ to: '/admin', title: 'Main dashboard', icon: Gauge, end: true }, { to: '/admin/customers', title: 'Customers', icon: Users }, { to: '/admin/sales', title: 'Sales', icon: FileSpreadsheet }, { to: '/admin/service', title: 'Service', icon: LifeBuoy }, { to: '/admin/installation', title: 'Installation', icon: Wrench }, { to: '/admin/expenses', title: 'Expense approvals', icon: FileText }] },
-  { label: 'SERVICE MANAGEMENT', serviceOnly: true, links: [{ to: '/admin/service/tickets', title: 'Service tickets', icon: LifeBuoy }, { to: '/admin/service/machines', title: 'Machines', icon: Factory }, { to: '/admin/service/installations', title: 'Installation records', icon: Wrench }] },
+  { label: 'SERVICE MANAGEMENT', serviceOnly: true, links: [{ to: '/admin/service/tickets', title: 'Service tickets', icon: LifeBuoy }, { to: '/admin/service/machines', title: 'Machines', icon: Factory }] },
   { label: 'SERVICE TOOLS', serviceOnly: true, adminOnly: true, links: [{ to: '/admin/service/qr-codes', title: 'QR generator', icon: QrCode }] },
   { label: 'MANAGEMENT', adminOnly: true, links: [{ to: '/admin/service/team', title: 'Team members', icon: ShieldCheck }] }
 ];
@@ -681,13 +698,14 @@ function AdminApp() {
         <Route path="service" element={<Overview user={user} />} />
         <Route path="service/tickets" element={<DataPage type="tickets" title="Service tickets" description="Review, assign and track customer requests." canDelete={user.role === 'admin'} />} />
         <Route path="service/machines" element={<DataPage type="machines" title="Machines" description="Every machine in your connected fleet." canDelete={user.role === 'admin'} />} />
-        <Route path="service/installations" element={<DataPage type="installations" title="Installations" description="Field installation records from your team." />} />
+        <Route path="installation/records" element={<DataPage type="installations" title="Installation records" description="Field installation records from your team." />} />
+        <Route path="service/installations" element={<Navigate to="/admin/installation/records" replace />} />
         <Route path="service/customers" element={<Navigate to="/admin/customers" replace />} />
         <Route path="service/qr-codes" element={user.role === 'admin' ? <QRGenerator /> : <Navigate to="/admin/service" replace />} />
         <Route path="service/team" element={user.role === 'admin' ? <TeamPage /> : <Navigate to="/admin/service" replace />} />
         <Route path="tickets" element={<Navigate to="/admin/service/tickets" replace />} />
         <Route path="machines" element={<Navigate to="/admin/service/machines" replace />} />
-        <Route path="installations" element={<Navigate to="/admin/service/installations" replace />} />
+        <Route path="installations" element={<Navigate to="/admin/installation/records" replace />} />
         <Route path="customers" element={<CustomersPage user={user} />} />
         <Route path="customer-qr" element={<Navigate to="/admin/service/qr-codes" replace />} />
         <Route path="sales/customers" element={<Navigate to="/admin/customers" replace />} />
@@ -801,7 +819,7 @@ function MainDashboard({ user }) {
     <div className="module-card-grid">
       <Link to="/admin/customers" className="management-module-card sales-module"><div className="module-card-top"><span className="module-card-icon"><Users size={19} /></span><ArrowUpRight size={17} /></div><span className="eyebrow">CUSTOMER MASTER</span><h2>Customers</h2><p>Sales contacts, registered customers and customer edit history.</p><span className="module-card-foot">Open Customers</span></Link>
       <Link to="/admin/sales" className="management-module-card sales-module"><div className="module-card-top"><span className="module-card-icon"><FileSpreadsheet size={19} /></span><ArrowUpRight size={17} /></div><span className="eyebrow">SALES</span><h2>Sales overview</h2><p>View sales reports and performance.</p><span className="module-card-foot">Open Sales</span></Link>
-      <Link to="/admin/service" className="management-module-card service-module"><div className="module-card-top"><span className="module-card-icon"><LifeBuoy size={19} /></span><ArrowUpRight size={17} /></div><span className="eyebrow">SERVICE</span><h2>Service management</h2><p>Tickets, machines, installations and team tools.</p><span className="module-card-foot">Open complete Service Management</span></Link>
+      <Link to="/admin/service" className="management-module-card service-module"><div className="module-card-top"><span className="module-card-icon"><LifeBuoy size={19} /></span><ArrowUpRight size={17} /></div><span className="eyebrow">SERVICE</span><h2>Service management</h2><p>Tickets, machines and team tools.</p><span className="module-card-foot">Open complete Service Management</span></Link>
       <Link to="/admin/installation" className="management-module-card installation-module"><div className="module-card-top"><span className="module-card-icon"><Wrench size={19} /></span><ArrowUpRight size={17} /></div><span className="eyebrow">INSTALLATION</span><h2>Installation overview</h2><p>View completed and pending installations.</p><span className="module-card-foot">Open Installation</span></Link>
       {user.role === 'admin' && <Link to="/admin/expenses" className="management-module-card installation-module"><div className="module-card-top"><span className="module-card-icon"><FileText size={19} /></span><ArrowUpRight size={17} /></div><span className="eyebrow">EXPENSES & ADVANCES</span><h2>Field expenses</h2><p>Approve claims, review bills and settle staff advances.</p><span className="module-card-foot">Open Expenses & advances</span></Link>}
     </div>
@@ -825,8 +843,8 @@ function InstallationModule() {
     </div>
     {data && <DashboardTrendChart items={data.trend} />}
     <section className="panel installation-record-panel">
-      <div className="panel-heading"><div><span className="eyebrow">RECORDED IN SELECTED PERIOD</span><h2>Completed installations</h2></div><Link to="/admin/service/installations" className="panel-link">Open service records <ArrowRight size={14} /></Link></div>
-      {loading ? <PageLoader /> : data?.installation.recent.length ? <div className="table-scroll"><table><thead><tr><th>MACHINE</th><th>CUSTOMER</th><th>ENGINEER</th><th>DATE</th><th>SITE ADDRESS</th></tr></thead><tbody>{data.installation.recent.map((item) => <tr key={item.id}><td><b>{item.machineCode}</b></td><td>{item.customerName}</td><td>{item.engineerName}</td><td>{new Date(item.installationDate).toLocaleDateString('en-IN')}</td><td>{item.siteAddress}</td></tr>)}</tbody></table></div> : <div className="dashboard-empty"><Wrench size={21} /><b>No installations in this date range</b><span>Try a different date filter or view the full service records.</span></div>}
+      <div className="panel-heading"><div><span className="eyebrow">RECORDED IN SELECTED PERIOD</span><h2>Completed installations</h2></div><Link to="/admin/installation/records" className="panel-link">View all installation records <ArrowRight size={14} /></Link></div>
+      {loading ? <PageLoader /> : data?.installation.recent.length ? <div className="table-scroll"><table><thead><tr><th>MACHINE</th><th>CUSTOMER</th><th>ENGINEER</th><th>DATE</th><th>SITE ADDRESS</th></tr></thead><tbody>{data.installation.recent.map((item) => <tr key={item.id}><td><b>{item.machineCode}</b></td><td>{item.customerName}</td><td>{item.engineerName}</td><td>{new Date(item.installationDate).toLocaleDateString('en-IN')}</td><td>{item.siteAddress}</td></tr>)}</tbody></table></div> : <div className="dashboard-empty"><Wrench size={21} /><b>No installations in this date range</b><span>Try a different date filter or view all installation records.</span></div>}
     </section>
   </div>;
 }

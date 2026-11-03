@@ -7,7 +7,7 @@ import jwt from 'jsonwebtoken';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import router, { paymentWebhook, revenue } from '../src/payment-routes.js';
 import { Payment, PaymentSale } from '../src/payment-models.js';
-import { User, Engineer } from '../src/models.js';
+import { User, Engineer, Customer } from '../src/models.js';
 import { SalesCustomer } from '../src/sales-models.js';
 import { config } from '../src/config.js';
 import { parse, paymentInput, dateFilter, signatureValid } from '../src/payment-domain.js';
@@ -53,13 +53,13 @@ test('sales, instalments, approvals, own-only access, refunds and signed webhook
     const payment = await call(salesperson, `/sales/${sale.data._id}/payments`, 'POST', paymentBody); assert.equal(payment.status, 201);
     assert.equal((await call(salesperson, `/sales/${sale.data._id}/payments`, 'POST', paymentBody)).data.payment._id, payment.data.payment._id);
     assert.equal((await call(salesperson, `/sales/${sale.data._id}/payments`, 'POST', { ...paymentBody, amount: 401 })).status, 409);
-    assert.equal((await call(salesperson, '/me/revenue')).data.totals.pending, 40000);
+    assert.equal((await call(salesperson, '/me/revenue')).data.totals.pending, 40000); assert.equal((await call(admin, '/sales')).data.items[0].approvalPending, 40000);
     assert.equal((await call(salesperson, '/me/revenue')).data.totals.netRevenue, 0);
     const paymentId = payment.data.payment._id;
     assert.equal((await call(salesperson, `/payments/${paymentId}/confirm`, 'PATCH')).status, 403);
     await Promise.all([call(admin, `/payments/${paymentId}/confirm`, 'PATCH'), call(admin, `/payments/${paymentId}/confirm`, 'PATCH')]);
     assert.equal((await Payment.findById(paymentId)).audit.filter(a => a.action === 'confirmed').length, 1);
-    assert.equal((await call(salesperson, '/sales')).data.items[0].paymentStatus, 'partial');
+    assert.equal((await call(salesperson, '/sales')).data.items[0].paymentStatus, 'partial'); assert.equal((await call(admin, '/sales')).data.items[0].approvalPending, 0);
     assert.equal((await call(other, '/me/revenue')).data.totals.netRevenue, 0);
     const p2 = await call(salesperson, `/sales/${sale.data._id}/payments`, 'POST', { requestId: randomUUID(), amount: 600, method: 'UPI', reference: 'UPI-TEST-1' });
     await call(admin, `/payments/${p2.data.payment._id}/confirm`, 'PATCH');
@@ -110,5 +110,10 @@ test('sales, instalments, approvals, own-only access, refunds and signed webhook
     const future = await revenue({ from: '2026-02-01', to: '2026-12-31' });
     assert.equal(future.totals.confirmed, 0); assert.equal(future.totals.refunds, 42500); assert.equal(future.totals.netRevenue, -42500);
     assert.equal((await call(salesperson, '/sales')).data.items[0].customerId.name, 'Payment workshop');
+    const registered = await Customer.create({ name: 'Existing machine customer', mobile: '9000000099', address: 'Existing site', machine: new mongoose.Types.ObjectId(), serialNumber: 'EXISTING-1' });
+    const options = await call(salesperson, '/payment-options'); assert.ok(options.data.customers.some(c => c._id === customer.id && c.recordType === 'crm')); assert.ok(options.data.customers.some(c => c._id === registered.id && c.recordType === 'registered'));
+    const existingSale = await call(salesperson, '/sales', 'POST', { requestId: randomUUID(), customerId: registered.id, customerType: 'registered', product: 'Existing customer sale', totalAmount: 100 }); assert.equal(existingSale.status, 201); assert.equal(existingSale.data.customerModel, 'Customer');
+    const listed = await call(salesperson, '/sales'); assert.equal(listed.data.items.find(s => s._id === existingSale.data._id).customerId.name, registered.name);
+
   } finally { globalThis.fetch = originalFetch; config.razorpayWebhookSecret = oldSecret; config.razorpayKeyId = oldKey; config.razorpayKeySecret = oldKeySecret; if (server) await new Promise(r => server.close(r)); await mongoose.disconnect(); await mongo.stop(); }
 });

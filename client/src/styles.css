@@ -594,3 +594,4 @@ td b { color: #3d5045; }
   .team-password-toggle { margin-left: 36px; }
   .team-user-password-form { padding-left: 16px; }
 }
+.installation-customer-summary{margin:18px 0;padding:16px;border:1px solid #dbe9e0;border-radius:12px;background:#eff7f2;overflow-wrap:anywhere}.installation-customer-summary h3{font-size:18px;line-height:1.5;margin:10px 0 6px}.installation-customer-summary p{font-size:13px;line-height:1.7;margin:5px 0;color:#4b6d59}

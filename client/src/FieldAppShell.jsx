@@ -1,3 +1,4 @@
+import EngineerMenu from './EngineerMenu.jsx';
 import QRQueue from './qr/QRQueue.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
@@ -8,7 +9,7 @@ export default function FieldAppShell({ role = 'sales', user, active, onLogout, 
   const engineer = role === 'engineer'; const location = useLocation(); const scrollArea = useRef(null); const shell = useRef(null);
   const [online, setOnline] = useState(() => typeof navigator === 'undefined' || navigator.onLine !== false);
   const items = engineer
-    ? [{ key: 'jobs', label: 'My jobs', to: '/engineer', Icon: ClipboardList }, { key: 'customers', label: 'Customers', to: '/engineer/customers', Icon: Users }, { key: 'nearby', label: 'Nearby', to: '/engineer/nearby', Icon: MapPin }, { key: 'expenses', label: 'Expense claims', to: '/engineer/expenses', Icon: Receipt }]
+    ? [{ key: 'jobs', label: 'My jobs', to: '/engineer', Icon: ClipboardList }, { key: 'expenses', label: 'Expense claims', to: '/engineer/expenses', Icon: Receipt }]
     : [{ key: 'customers', label: 'Customers', to: '/sales', Icon: Users }, { key: 'nearby', label: 'Nearby', to: '/sales/nearby', Icon: MapPin }, { key: 'payments', label: 'Payments', to: '/sales/payments', Icon: Wallet }, { key: 'quotations', label: 'Quotations', to: '/sales/quotations', Icon: FileText }, { key: 'expenses', label: 'Expense claims', to: '/sales/expenses', Icon: Receipt }];
   useEffect(() => { if (user) localStorage.setItem('vr1-active-role', role); }, [role, user?.id]);
   useEffect(() => {
@@ -32,8 +33,8 @@ export default function FieldAppShell({ role = 'sales', user, active, onLogout, 
   useEffect(() => { scrollArea.current?.scrollTo({ top: 0, behavior: 'instant' }); }, [location.pathname]);
   const Icon = engineer ? Wrench : BriefcaseBusiness;
   return <div ref={shell} className={'field-app staff-shell' + (hideNavigation ? ' staff-shell-login' : '')}>
-    <header className="staff-header"><div className="staff-header-inner"><Link className="staff-brand" to={engineer ? '/engineer' : '/sales'}><span className="staff-app-mark"><Icon size={22} /></span><span><b>{brand.name}</b><small>VR1 {engineer ? 'ENGINEER' : 'SALES'} APP</small></span></Link><div className="staff-account">{user && <span className="staff-avatar" title={user.name}>{user.name?.[0]?.toUpperCase() || 'U'}</span>}{onLogout && <button type="button" className="staff-signout" aria-label="Sign out" title="Sign out" onClick={onLogout}><LogOut size={19} /></button>}</div></div></header>
+    <header className="staff-header"><div className="staff-header-inner"><Link className="staff-brand" to={engineer ? '/engineer' : '/sales'}><span className="staff-app-mark"><Icon size={22} /></span><span><b>{brand.name}</b><small>VR1 {engineer ? 'ENGINEER' : 'SALES'} APP</small></span></Link><div className="staff-account">{engineer && !hideNavigation && <EngineerMenu />}{user && <span className="staff-avatar" title={user.name}>{user.name?.[0]?.toUpperCase() || 'U'}</span>}{onLogout && <button type="button" className="staff-signout" aria-label="Sign out" title="Sign out" onClick={onLogout}><LogOut size={19} /></button>}</div></div></header>
     <main ref={scrollArea} className="field-app-main staff-main">{!online && <div className="staff-offline" role="status"><WifiOff size={16} /> You’re offline. Reconnect to load or submit updates.</div>}{engineer && user?.id && <QRQueue engineerId={user.id} token={localStorage.getItem('engineer-token')} />}{children}</main>
-    {!hideNavigation && <nav className="staff-bottom-nav" style={{ gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))` }} aria-label={engineer ? 'Engineer app navigation' : 'Sales app navigation'}>{items.map(({ key, label, to, Icon }) => <Link key={key} to={to} className={'staff-nav-item' + (active === key ? ' active' : '')} aria-current={active === key ? 'page' : undefined}><span><Icon size={21} strokeWidth={active === key ? 2.3 : 1.8} /></span><b>{label}</b></Link>)}</nav>}
+    {!hideNavigation && !engineer && <nav className="staff-bottom-nav" style={{ gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))` }} aria-label={engineer ? 'Engineer app navigation' : 'Sales app navigation'}>{items.map(({ key, label, to, Icon }) => <Link key={key} to={to} className={'staff-nav-item' + (active === key ? ' active' : '')} aria-current={active === key ? 'page' : undefined}><span><Icon size={21} strokeWidth={active === key ? 2.3 : 1.8} /></span><b>{label}</b></Link>)}</nav>}
   </div>;
 }

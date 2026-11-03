@@ -1,6 +1,6 @@
 import { seedSales } from './sales-seed.js';
 import mongoose from 'mongoose';
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import { MongoMemoryReplSet } from 'mongodb-memory-server';
 import bcrypt from 'bcryptjs';
 import { config } from './config.js';
 import { Engineer, Machine, User } from './models.js';
@@ -51,7 +51,7 @@ export async function connectToDatabase({ allowMemory = true } = {}) {
       throw error;
     }
 
-    memoryServer = await MongoMemoryServer.create();
+    memoryServer = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
     const memoryUri = memoryServer.getUri();
     config.mongoUri = memoryUri;
     await mongoose.connect(memoryUri);

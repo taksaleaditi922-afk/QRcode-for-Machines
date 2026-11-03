@@ -14,9 +14,9 @@ test('sales app keeps its destinations and marks the current expense screen', ()
   const html = render({ role: 'sales', active: 'expenses', user: { name: 'Sales One' }, onLogout() {} }, '/sales/expenses');
   assert.ok(html.includes('Sales app navigation')); assert.ok(html.includes('href="/sales/quotations"')); assert.ok(html.includes('href="/sales/payments"')); assert.ok(html.includes('href="/sales/nearby"')); assert.ok(html.includes('href="/sales/expenses"')); assert.ok(html.includes('aria-current="page"')); assert.ok(html.includes('class="staff-nav-item active"')); assert.ok(!html.includes('/admin')); assert.ok(!html.includes('/engineer')); assert.ok(!html.includes('You’re offline'));
 });
-test('engineer app keeps assignments, customers and expenses available', () => {
+test('engineer app keeps assignments and expenses without customer or nearby navigation', () => {
   const html = render({ role: 'engineer', active: 'jobs', user: { name: 'Engineer One' }, onLogout() {} }, '/engineer');
-  assert.ok(html.includes('Engineer app navigation')); assert.ok(html.includes('href="/engineer"')); assert.ok(html.includes('href="/engineer/customers"')); assert.ok(html.includes('href="/engineer/expenses"')); assert.ok(!html.includes('/sales')); assert.ok(html.includes('aria-label="Sign out"')); assert.ok(html.includes('Staff content'));
+  assert.ok(html.includes('aria-label="Open engineer menu"')); assert.ok(html.includes('aria-expanded="false"')); assert.ok(!html.includes('staff-bottom-nav')); assert.ok(!html.includes('href="/engineer/customers"')); assert.ok(!html.includes('href="/engineer/nearby"')); assert.ok(!html.includes('/sales')); assert.ok(html.includes('aria-label="Sign out"')); assert.ok(html.includes('Staff content'));
 });
 test('engineer login hides authenticated bottom navigation and sign-out', () => {
   const html = render({ role: 'engineer', hideNavigation: true }, '/engineer');

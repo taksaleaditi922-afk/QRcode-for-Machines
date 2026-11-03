@@ -1,6 +1,6 @@
 const API = import.meta.env.VITE_API_URL || '';
 export async function request(path, options = {}) {
-  const headers = { 'Content-Type': 'application/json', ...options.headers };
+  const headers = { ...(options.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }), ...options.headers };
   const token = localStorage.getItem('nexus-token');
   if (token && !options.headers?.Authorization) headers.Authorization = `Bearer ${token}`;
   let response;
@@ -12,7 +12,11 @@ export async function request(path, options = {}) {
     throw new Error('Unable to connect. Check your connection and try again.');
   }
   const data = response.headers.get('content-type')?.includes('application/json') ? await response.json() : response;
-  if (!response.ok) throw Object.assign(new Error(data.message || 'Something went wrong.'), { status: response.status });
+  if (response.status === 423 && /^[a-z\d]+$/i.test(data.installationRequired || '')) {
+    const target = '/m/' + data.installationRequired + '/engineer';
+    if (window.location.pathname !== target) window.location.replace(target);
+  }
+  if (!response.ok) throw Object.assign(new Error(data.message || 'Something went wrong.'), { status: response.status, errors: data.errors || [] });
   return data;
 }
 
