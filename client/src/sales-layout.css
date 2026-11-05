@@ -1,0 +1,5 @@
+.sales-workspace .sales-compose{align-items:stretch}
+.sales-workspace .sales-compose-panel,.sales-workspace .sales-review-panel{height:100%;min-height:0}
+.sales-workspace .sales-compose-panel{display:flex;flex-direction:column}
+.sales-workspace .sales-compose-panel .sales-products{flex:1 1 auto;min-height:160px;max-height:460px;overflow:auto;overscroll-behavior:contain}
+@media(max-width:1000px){.sales-workspace .sales-compose-panel,.sales-workspace .sales-review-panel{height:auto}.sales-workspace .sales-compose-panel .sales-products{flex:0 1 auto}}

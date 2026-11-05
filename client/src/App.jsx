@@ -2,6 +2,7 @@ import EngineerMenu from './EngineerMenu.jsx';
 import { PaymentRevenue } from './SalesPayments.jsx';
 import CustomerVerification from './qr/CustomerVerification.jsx';
 import ScanDetails from './qr/ScanDetails.jsx';
+import CustomerAccount from './CustomerAccount.jsx';
 import { loginDestination, staffSession, safeReturnTo } from './qr/scan-session.js';
 import QRScanPage from './qr/QRScanPage.jsx';
 import CustomersPage from './CustomersPage.jsx';
@@ -48,6 +49,7 @@ export default function App() {
     <Route path="/sales/expenses" element={<FieldPortal expenses />} />
     <Route path="/engineer/customers" element={<Navigate to="/engineer" replace />} />
     <Route path="/engineer/installation" element={<FieldPortal engineer installation />} />
+    <Route path="/engineer/assignments" element={<FieldPortal engineer assignments />} />
     <Route path="/engineer/attendance" element={<FieldPortal engineer attendance />} />
     <Route path="/engineer/expenses" element={<FieldPortal engineer expenses />} />
     <Route path="/m/:machineCode" element={<MachinePage />} />
@@ -433,6 +435,7 @@ function MachinePage({ engineerPortal = false, customerPortal = false }) {
       <div className="machine-card-head"><span className="machine-icon"><Factory size={20} /></span><span><small>YOUR MACHINE</small><strong>{item.productType || 'Equipment'}{item.model ? ` · ${item.model}` : ''}</strong></span><StatusPill status={item.status} /></div>
       {portalContent}
     </div>
+    {!engineerPortal && !staff && ownToken && item.status === 'registered' && <div className="public-card machine-card"><CustomerAccount token={ownToken} /></div>}
     <div className="privacy-note"><ShieldCheck size={15} /> Your information is securely shared with our support team.</div>
   </PublicShell>;
 }

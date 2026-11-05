@@ -6,6 +6,7 @@ import { body, param } from 'express-validator';
 import jwt from 'jsonwebtoken';
 import { User, Engineer, Customer } from './models.js';
 import { SalesCustomer, Quotation } from './sales-models.js';
+import { phoneKey } from './qr/scan-service.js';
 import { config } from './config.js';
 import { authenticate, asyncHandler, validate } from './middleware.js';
 import { customerChange } from './customer-history.js';
@@ -31,7 +32,8 @@ router.use('/field', authenticate, asyncHandler(async (req, _res, next) => {
 router.get('/field/session', (req, res) => res.json({ user: { id: String(req.fieldUser._id), role: req.fieldUser.role, name: req.fieldUser.name } }));
 router.get('/field/customers', asyncHandler(async (_req, res) => {
   const [crm, registered] = await Promise.all([SalesCustomer.find({ deletedAt: null }).select('-changeHistory').sort({ createdAt: -1 }), Customer.find({ deletedAt: null }).select('name mobile email address ownerName managerName managerMobile location geoLocation locationSource geocodingStatus machine serialNumber model productType __v lastEditedBy lastEditedAt').sort({ createdAt: -1 })]);
-  res.json({ items: [...crm.map(c => ({ ...c.toJSON(), recordType: 'crm' })), ...registered.map(c => ({ ...c.toJSON(), version: c.__v || 0, recordType: 'registered' }))] });
+  const crmMobiles = new Set(crm.map(customer => phoneKey(customer.mobile)));
+  res.json({ items: [...crm.map(c => ({ ...c.toJSON(), recordType: 'crm' })), ...registered.filter(customer => !crmMobiles.has(phoneKey(customer.mobile))).map(c => ({ ...c.toJSON(), version: c.__v || 0, recordType: 'registered' }))] });
 }));
 const identity = [param('type').isIn(['crm', 'registered']), param('id').isMongoId(), validate];
 router.patch('/field/customers/:type/:id', identity, [...customerValidators({ edit: true }), validate], asyncHandler(async (req, res) => {

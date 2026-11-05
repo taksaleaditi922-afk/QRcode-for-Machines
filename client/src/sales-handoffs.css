@@ -1,0 +1,8 @@
+.order-assignment{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:14px;padding:14px 0}
+.order-assignment .field-label{margin:0;min-width:0}
+.order-assignment>div{display:grid;justify-items:end;gap:8px}
+.order-assignment>div small{color:var(--muted);text-align:right}
+.quotation-qr-records article{padding:15px 0;border-top:1px solid var(--line)}
+.quotation-qr-records article h3{margin:0 0 12px}
+.sales-order-workspace{min-width:0}
+@media(max-width:600px){.order-assignment{grid-template-columns:minmax(0,1fr)}.order-assignment>div{justify-items:stretch}.order-assignment>div small{text-align:left}}

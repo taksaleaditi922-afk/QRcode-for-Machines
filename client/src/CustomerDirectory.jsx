@@ -6,7 +6,7 @@ import { request } from './api.js';
 import './field.css';
 const blank = { name: '', mobile: '', address: '', ownerName: '', managerName: '', managerMobile: '', source: 'Visit', grade: 'B', creditDays: 0, creditLimit: 0, competitorBrands: '', recordType: 'crm' };
 const display = value => value == null || value === '' ? '—' : typeof value === 'object' ? JSON.stringify(value) : String(value);
-export default function CustomerDirectory({ token, role, onChanged, createOnly = false, onSaved, onCancel }) {
+export default function CustomerDirectory({ token, role, onChanged, createOnly = false, onSaved, onCancel, onSelect }) {
   const [customers, setCustomers] = useState([]); const [search, setSearch] = useState(''); const [selected, setSelected] = useState(() => createOnly ? { ...blank } : null);
   const [history, setHistory] = useState([]); const [error, setError] = useState(''); const [notice, setNotice] = useState(''); const [busy, setBusy] = useState(false); const [loading, setLoading] = useState(true);
   const [fieldErrors, setFieldErrors] = useState({});
@@ -19,7 +19,7 @@ export default function CustomerDirectory({ token, role, onChanged, createOnly =
   const call = (path, options = {}) => request(path, { ...options, headers: { Authorization: `Bearer ${token}` } });
   async function load() { setLoading(true); try { const data = await call('/field/customers'); setCustomers(data.items); } finally { setLoading(false); } }
   useEffect(() => { load().catch(e => setError(e.message)); }, [token]);
-  async function choose(c) { setFieldErrors({}); gpsRequest.current++; setGpsStatus(''); setGpsMessage(''); const revision = ++historyRequest.current; setSelected({ ...c }); setHistory([]); setError(''); setNotice(''); if (admin && c._id) { try { const data = await call(`/field/customers/${c.recordType}/${c._id}/history`); if (revision === historyRequest.current) setHistory(data.items); } catch (e) { setError(e.message); } } }
+  async function choose(c) { setFieldErrors({}); gpsRequest.current++; setGpsStatus(''); setGpsMessage(''); const revision = ++historyRequest.current; setSelected({ ...c }); onSelect?.(c); setHistory([]); setError(''); setNotice(''); if (admin && c._id) { try { const data = await call(`/field/customers/${c.recordType}/${c._id}/history`); if (revision === historyRequest.current) setHistory(data.items); } catch (e) { setError(e.message); } } }
   useEffect(() => { if (error) saveFeedback.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }, [error]);
   async function save(e) {
     e.preventDefault(); if (busy) return; setFieldErrors({}); gpsRequest.current++; if (gpsStatus === 'locating') { setGpsStatus(''); setGpsMessage(''); } setBusy(true); setError(''); setNotice('');

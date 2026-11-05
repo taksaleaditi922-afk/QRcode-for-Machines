@@ -1,4 +1,5 @@
-import { SalesCustomer, SalesOrder } from './sales-models.js';
+import { SalesCustomer, SalesOrder, Quotation } from './sales-models.js';
+import { QrCode } from './qr/qr-model.js';
 import { verifiedMachineSession, phoneHash, phoneKey, customerDetails } from './qr/scan-service.js';
 import { deleteCustomer } from './customer-delete.js';
 import { Router } from 'express';
@@ -102,7 +103,7 @@ const invoiceUpload = multer({
 
 function allowImageUpload(req, res, next) {
   authenticate(req, res, () => {
-    if (!['admin', 'service', 'engineer', 'machine-customer'].includes(req.user.role)) return res.status(403).json({ message: 'You do not have permission to upload photos.' });
+    if (!['admin', 'service', 'sales', 'engineer', 'machine-customer'].includes(req.user.role)) return res.status(403).json({ message: 'You do not have permission to upload photos.' });
     if (req.user.role === 'machine-customer') return verifiedMachineSession(req.user).then(() => next()).catch(next);
     next();
   });
@@ -186,6 +187,14 @@ router.post('/engineer/installation/start', authenticate, allowRoles('engineer')
   const machine = await Machine.findOne({ machineCode: code });
   if (!machine) return res.status(404).json({ message: 'Machine not found.' });
   if (machine.status !== 'generated') return res.status(409).json({ message: 'Installation is already completed.' });
+  const order = await SalesOrder.findOne({ machines: machine._id }).select('engineer');
+  const assignedEngineer = machine.assignedEngineer || order?.engineer;
+  if (assignedEngineer && String(assignedEngineer) !== String(req.user.id)) return res.status(403).json({ message: 'This installation is assigned to another engineer.' });
+  if (assignedEngineer && String(assignedEngineer) === String(req.user.id)) {
+    machine.assignedEngineer = req.user.id;
+    machine.installationStatus = 'In progress';
+    await machine.save();
+  }
   const engineer = await Engineer.findOneAndUpdate({ _id: req.user.id, active: true, $or: [{ pendingInstallation: null }, { pendingInstallation: code }] }, { $set: { pendingInstallation: code } }, { new: true });
   if (!engineer) return res.status(409).json({ message: 'Finish your pending installation first.' });
   res.json({ machineCode: code });
@@ -264,6 +273,9 @@ router.post('/installations', authenticate, allowRoles('admin', 'service', 'engi
   const machine = await Machine.findOne({ machineCode: req.body.machineCode.toUpperCase() });
   if (!machine) return res.status(404).json({ message: 'Machine not found.' });
   if (machine.status !== 'generated') return res.status(409).json({ message: 'Installation has already been recorded for this machine.' });
+  const order = await SalesOrder.findOne({ machines: machine._id }).select('engineer machines installationStatus');
+  const assignedEngineer = machine.assignedEngineer || order?.engineer;
+  if (req.user.role === 'engineer' && assignedEngineer && String(assignedEngineer) !== String(req.user.id)) return res.status(403).json({ message: 'This installation is assigned to another engineer.' });
   const linkedCustomer = machine.salesCustomer ? await SalesCustomer.findOne({ _id: machine.salesCustomer, deletedAt: null }) : machine.registeredCustomer ? await Customer.findOne({ _id: machine.registeredCustomer, deletedAt: null }) : null;
   if ((machine.salesCustomer || machine.registeredCustomer) && !linkedCustomer) return res.status(409).json({ message: 'The customer linked to this order is no longer active. Contact admin.' });
   const installation = await Installation.create({
@@ -298,6 +310,14 @@ router.post('/installations', authenticate, allowRoles('admin', 'service', 'engi
   });
   machine.status = 'installed'; machine.serialNumber = installation.serialNumber; machine.model = installation.model; machine.productType = installation.productType;
   await machine.save();
+  machine.installationStatus = 'Installed';
+  await machine.save();
+  if (order && req.user.role === 'engineer') {
+    const remaining = await Machine.countDocuments({ _id: { $in: order.machines }, status: { $ne: 'installed' } });
+    order.installationStatus = remaining ? 'In progress' : 'Installed';
+    order.status = order.installationStatus;
+    await order.save();
+  }
   if (machine.salesCustomer) await SalesCustomer.findOneAndUpdate({ _id: machine.salesCustomer, deletedAt: null }, { $set: { location: installation.location } }, { runValidators: true });
   await notifyBackOffice('Machine installation recorded', `${machine.machineCode} was installed by ${req.user.name}.`);
   res.status(201).json({ installation, reference: `INS-${installation.id.slice(-8).toUpperCase()}` });
@@ -345,14 +365,62 @@ router.post('/customers/register', authenticate, allowRoles('machine-enrollment'
   if (machine.status === 'registered') return res.status(409).json({ message: 'This machine is already registered.' });
   const installation = await Installation.findOne({ machine: machine._id });
   if (installation && installation.serialNumber !== req.body.serialNumber) return res.status(422).json({ message: 'Serial number does not match the installation record.' });
+  const crmCustomers = await SalesCustomer.find({ deletedAt: null }).select('_id mobile');
+  const matchingCrmCustomers = crmCustomers.filter(customer => phoneKey(customer.mobile) === phoneKey(req.body.mobile));
   const customer = await Customer.create({
     machine: machine._id, name: req.body.name.trim(), mobile: phoneKey(req.body.mobile),
     serialNumber: req.body.serialNumber, model: req.body.model || machine.model, productType: req.body.productType || machine.productType,
     location: installation?.location, email: req.body.email, address: req.body.address, purchaseDate: req.body.purchaseDate || undefined, dealer: req.body.dealer
   });
-  machine.status = 'registered'; await machine.save();
+  machine.status = 'registered';
+  machine.registeredCustomer = customer._id;
+  if (!machine.salesCustomer && matchingCrmCustomers.length === 1) machine.salesCustomer = matchingCrmCustomers[0]._id;
+  await machine.save();
   await notifyBackOffice('Customer registration completed', `${customer.name} registered machine ${machine.machineCode}.`);
   res.status(201).json({ customer: { name: customer.name, machineCode: machine.machineCode }, customerToken: tokenFor({ machine: machine._id, customerId: customer.id, role: 'machine-customer', identityVerified: 'otp', phoneHash: phoneHash(customer.mobile) }, '30m') });
+}));
+
+router.get('/customer/account', authenticate, asyncHandler(async (req, res) => {
+  let identities = [];
+  if (req.user.role === 'machine-customer') {
+    const { machine, customer } = await verifiedMachineSession(req.user);
+    if (machine.salesCustomer) {
+      const owner = await SalesCustomer.findOne({ _id: machine.salesCustomer, deletedAt: null });
+      if (!owner || req.user.phoneHash !== phoneHash(owner.mobile)) throw Object.assign(new Error('Customer verification no longer matches.'), { status: 403 });
+      identities = [{ type: 'crm', record: owner }];
+    } else identities = [{ type: 'registered', record: customer }];
+  } else if (req.user.role === 'qr-customer' && req.user.identityVerified === 'otp') {
+    const qr = await QrCode.findOne({ code: req.user.code, status: 'assigned', version: req.user.assignmentVersion, customerId: req.user.customerId, customerType: req.user.customerType });
+    const Model = req.user.customerType === 'crm' ? SalesCustomer : Customer;
+    const owner = qr && await Model.findOne({ _id: req.user.customerId, deletedAt: null });
+    if (!owner || req.user.phoneHash !== phoneHash(owner.mobile)) throw Object.assign(new Error('Customer verification no longer matches this QR.'), { status: 403 });
+    identities = [{ type: req.user.customerType, record: owner }];
+  } else if (req.user.role === 'verified-customer') {
+    const verifiedMobile = phoneKey(req.user.mobile);
+    const [crm, registered] = await Promise.all([SalesCustomer.find({ deletedAt: null }).select('name mobile address purchaseHistory'), Customer.find({ deletedAt: null }).select('name mobile address machine serialNumber model productType purchaseDate')]);
+    identities = [...crm.filter(c => phoneKey(c.mobile) === verifiedMobile).map(record => ({ type: 'crm', record })), ...registered.filter(c => phoneKey(c.mobile) === verifiedMobile).map(record => ({ type: 'registered', record }))];
+  } else throw Object.assign(new Error('Verify your customer identity to view your account.'), { status: 403 });
+
+  if (!identities.length) throw Object.assign(new Error('No customer records match this verified phone number.'), { status: 404 });
+  const clauses = identities.map(({ type, record }) => ({ customer: record._id, customerType: type }));
+  const quotations = await Quotation.find({ deletedAt: null, $or: clauses }).select('number createdAt items totals validUntil terms status approvedBy customer customerType').sort({ createdAt: -1 }).lean();
+  const customerIds = identities.map(({ record }) => record._id);
+  const machines = await Machine.find({ $or: [{ salesCustomer: { $in: customerIds } }, { registeredCustomer: { $in: customerIds } }, { _id: { $in: identities.filter(identity => identity.type === 'registered').map(identity => identity.record.machine).filter(Boolean) } }] }).select('machineCode qrUrl qrImage status productType model serialNumber quotation createdAt').sort({ createdAt: -1 }).lean();
+  const quoteNumbers = new Map(quotations.map(quote => [String(quote._id), quote.number]));
+  const quoteCodes = new Map();
+  for (const machine of machines) {
+    if (machine.quotation && machine.qrImage) {
+      const key = String(machine.quotation);
+      if (!quoteCodes.has(key)) quoteCodes.set(key, []);
+      quoteCodes.get(key).push(machine);
+    }
+  }
+  res.set('Cache-Control', 'private, no-store');
+  res.json({
+    customers: identities.map(({ type, record }) => ({ _id: record._id, recordType: type, name: record.name, mobile: record.mobile, address: record.address, purchaseHistory: type === 'crm' ? record.purchaseHistory || [] : [] })),
+    quotations: quotations.map(quote => ({ ...quote, qrCodes: quoteCodes.get(String(quote._id)) || [] })),
+    machines: machines.map(machine => ({ ...machine, quotationNumber: quoteNumbers.get(String(machine.quotation)) || '' }))
+  });
 }));
 
 function customerMachine(req, res, next) {
@@ -936,7 +1004,7 @@ async function getMachineQrSelection(req, res) {
     res.status(422).json({ message: 'Select between 1 and 500 valid machine records for download.' });
     return null;
   }
-  const machines = await Machine.find({ _id: { $in: machineIds } }).select('machineCode qrUrl productType model').lean();
+  const machines = await Machine.find({ _id: { $in: machineIds }, ...(req.user.role === 'sales' ? { salesperson: req.user.id } : {}) }).select('machineCode qrUrl productType model').lean();
   if (machines.length !== machineIds.length) {
     res.status(404).json({ message: 'One or more selected machines were not found.' });
     return null;
@@ -945,7 +1013,7 @@ async function getMachineQrSelection(req, res) {
   return machineIds.map((id) => byId.get(id));
 }
 
-router.get('/machines/qr.zip', authenticate, allowRoles('admin'), asyncHandler(async (req, res, next) => {
+router.get('/machines/qr.zip', authenticate, allowRoles('admin', 'sales'), asyncHandler(async (req, res, next) => {
   const machines = await getMachineQrSelection(req, res);
   if (!machines) return;
   res.setHeader('Content-Type', 'application/zip');
@@ -960,7 +1028,7 @@ router.get('/machines/qr.zip', authenticate, allowRoles('admin'), asyncHandler(a
   await archive.finalize();
 }));
 
-router.get('/machines/qr.pdf', authenticate, allowRoles('admin'), asyncHandler(async (req, res) => {
+router.get('/machines/qr.pdf', authenticate, allowRoles('admin', 'sales'), asyncHandler(async (req, res) => {
   const machines = await getMachineQrSelection(req, res);
   if (!machines) return;
   res.setHeader('Content-Type', 'application/pdf');

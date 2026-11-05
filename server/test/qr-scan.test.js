@@ -8,7 +8,9 @@ import { MongoMemoryServer } from 'mongodb-memory-server';
 import qrRouter from '../src/qr/qr-routes.js';
 import { createScanRouter } from '../src/qr/qr-scan-routes.js';
 import legacyRouter from '../src/routes.js';
+import fieldRouter from '../src/field-routes.js';
 import { User, Engineer, Customer, Machine, Installation, Ticket, OtpChallenge } from '../src/models.js';
+import { SalesCustomer } from '../src/sales-models.js';
 import { QrCode } from '../src/qr/qr-model.js';
 import { config } from '../src/config.js';
 test('role-aware scanning and bound OTP prevent anonymous leaks, cross-customer access and legacy token bypass', { timeout: 120000 }, async()=>{
@@ -25,7 +27,7 @@ test('role-aware scanning and bound OTP prevent anonymous leaks, cross-customer 
   await QrCode.create([{code,batchId:'test',status:'assigned',customerType:'registered',customerId:customer._id,customerKey:'registered:'+customer.id},{code:otherCode,batchId:'test',status:'assigned',customerType:'registered',customerId:other._id,customerKey:'registered:'+other.id},{code:unusedCode,batchId:'test'}]);
   const otpHash=await bcrypt.hash('123456',10);const deliveries=[];
   const scan=createScanRouter({createChallenge:async(mobile,purpose)=>{deliveries.push({mobile,purpose});await OtpChallenge.deleteMany({mobile,purpose});await OtpChallenge.create({mobile,purpose,codeHash:otpHash,expiresAt:new Date(Date.now()+300000)});return{developmentCode:'123456'};}});
-  const app=express();app.use(express.json());app.use('/scan',scan);app.use('/qr',qrRouter);app.use(legacyRouter);app.use((e,_req,res,_next)=>res.status(e.status||500).json({message:e.message}));server=await new Promise(r=>{const s=app.listen(0,'127.0.0.1',()=>r(s));});
+  const app=express();app.use(express.json());app.use('/scan',scan);app.use('/qr',qrRouter);app.use(legacyRouter);app.use(fieldRouter);app.use((e,_req,res,_next)=>res.status(e.status||500).json({message:e.message}));server=await new Promise(r=>{const s=app.listen(0,'127.0.0.1',()=>r(s));});
   async function call(actor,path,method='GET',body){const token=typeof actor==='string'?actor:actor?jwt.sign({id:actor.id,role:actor.role},config.jwtSecret):null;const response=await fetch(`http://127.0.0.1:${server.address().port}${path}`,{method,headers:{'Content-Type':'application/json',...(token?{Authorization:`Bearer ${token}`}:{})},body:body?JSON.stringify(body):undefined});return{status:response.status,data:await response.json()};}
   assert.equal((await call(null,'/qr/'+code+'/scan')).status,401);assert.equal((await call(null,'/machines/lookup/'+machine.machineCode)).status,401);
   const staff=await call(sales,'/qr/'+code+'/scan');assert.equal(staff.status,200);assert.equal(staff.data.customer.name,customer.name);assert.equal(staff.data.products[0].serialNumber,'S1');assert.equal(staff.data.installations.length,1);assert.equal(staff.data.serviceHistory[0].ticketNumber,'OWN-TICKET');assert.equal(staff.data.payment.status,'not_tracked');assert.ok(!JSON.stringify(staff.data).includes('Other Private'));
@@ -42,11 +44,14 @@ test('role-aware scanning and bound OTP prevent anonymous leaks, cross-customer 
   const legacyToken=legacyVerified.data.token;const lookup=await call(legacyToken,'/machines/lookup/'+machine.machineCode);assert.equal(lookup.status,200);assert.ok(!('customerToken' in lookup.data));assert.equal(lookup.data.customer.name,customer.name);
   assert.equal((await call(legacyToken,'/machines/lookup/'+otherMachine.machineCode)).status,403);assert.equal((await call(legacyToken,'/tickets/mine')).data.items.length,1);assert.equal((await call(legacyToken,'/tickets','POST',{machineId:otherMachine.id,issueCategory:'Noise',description:'Cross customer attack'})).status,403);
   assert.equal((await call(null,'/customers/register','POST',{})).status,401);assert.equal((await call(admin,'/machines/lookup/'+machine.machineCode)).data.details.serviceHistory.length,1);
+  const existingCrm=await SalesCustomer.create({name:'Existing Customer',mobile:'+91 90000 00030',address:'Existing workshop'});
   const enrolledMachine=await Machine.create({machineCode:'SCANTEST003',status:'installed',productType:'Balancer',serialNumber:'S3'});await Installation.create({machine:enrolledMachine._id,engineer:eng._id,installationDate:new Date(),siteAddress:'Third workshop',customerName:'New Customer',customerMobile:'9000000030',serialNumber:'S3',productType:'Balancer'});
   const enroll={code:enrolledMachine.machineCode,mobile:'9000000030',legacy:true};await call(null,'/scan/otp','POST',enroll);const enrollment=await call(null,'/scan/verify','POST',{...enroll,otp:'123456'});assert.equal(enrollment.data.role,'machine-enrollment');
   const registration={machineCode:enrolledMachine.machineCode,mobile:'9000000030',name:'New Verified Customer',serialNumber:'S3'};
   assert.equal((await call(enrollment.data.token,'/customers/register','POST',{...registration,mobile:'9000000099'})).status,403);
   const registered=await call(enrollment.data.token,'/customers/register','POST',registration);assert.equal(registered.status,201);assert.equal(jwt.verify(registered.data.customerToken,config.jwtSecret).identityVerified,'otp');
+  const linkedMachine=await Machine.findById(enrolledMachine._id);assert.equal(String(linkedMachine.salesCustomer),String(existingCrm._id));assert.ok(linkedMachine.registeredCustomer);
+  const directory=await call(admin,'/field/customers');assert.equal(directory.status,200);assert.equal(directory.data.items.filter(item=>item.mobile==='90000000030'||item.mobile==='+91 90000 00030').length,1);assert.equal(directory.data.items.find(item=>item._id===String(existingCrm._id)).recordType,'crm');
   await QrCode.updateOne({code},{$inc:{version:1},$set:{customerId:other._id,customerKey:'registered:'+other.id+'-test'}});assert.equal((await call(token,'/scan/'+code+'/me')).status,403);
   await Customer.updateOne({_id:customer.id},{mobile:'9000000077'});assert.equal((await call(legacyToken,'/tickets/mine')).status,403);
   // Exercise real expiry, attempt count and single-use verification on the unchanged second QR.

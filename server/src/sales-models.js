@@ -6,6 +6,8 @@ import mongoose from 'mongoose';
 const { Schema, model } = mongoose;
 const ref = (name) => ({ type: Schema.Types.ObjectId, ref: name });
 const crmSchema = new Schema({ deletedAt: { type: Date, default: null, index: true }, deletedBy: { type: Schema.Types.ObjectId, ref: 'User' }, deletedByName: String, lastEditedBy: String, lastEditedAt: Date, changeHistory: [customerChangeSchema], name: { ...privateText, required: true }, mobile: { ...privateText, required: true }, address: { ...privateText, required: true }, ownerName: privateText, managerName: privateText, managerMobile: privateText, source: { type: String, enum: ['Visit', 'Phone'], default: 'Visit' }, location: { latitude: Number, longitude: Number }, grade: { type: String, enum: ['A', 'B', 'C'], default: 'B' }, creditDays: { type: Number, default: 0 }, creditLimit: { type: Number, default: 0 }, competitorBrands: String, createdBy: ref('User'), createdByName: String, version: { type: Number, default: 1 } }, { timestamps: true });
+const purchaseSchema = new Schema({ product: { ...ref('Product'), required: true }, productName: { type: String, required: true, maxlength: 200 }, make: { type: String, maxlength: 200 }, model: { type: String, maxlength: 200 }, purchaseDate: { type: Date, required: true }, quantity: { type: Number, required: true, min: 1, max: 100000, validate: Number.isInteger }, serialNumber: { type: String, maxlength: 200 }, modelNumber: { type: String, maxlength: 200 }, warrantyEndDate: Date, createdBy: ref('User'), createdAt: { type: Date, default: Date.now } });
+crmSchema.add({ purchaseHistory: { type: [purchaseSchema], default: [] } });
 crmSchema.plugin(customerLocation);
 crmSchema.set('toJSON', { getters: true }); crmSchema.set('toObject', { getters: true });
 const productSchema = new Schema({ name: { type: String, required: true }, make: { type: String, default: '' }, model: { type: String, default: '' }, specifications: String, price: { type: Number, min: 0, required: true }, tax: { type: Number, min: 0, max: 100, default: 18 }, stock: { type: Number, min: 0, required: true }, active: { type: Boolean, default: true } }, { timestamps: true });
@@ -16,6 +18,13 @@ quoteSchema.virtual('approvalStatus').get(function () { return quotationApproval
 quoteSchema.set('toJSON', { getters: true }); quoteSchema.set('toObject', { getters: true });
 quoteSchema.index({ salesperson: 1, clientId: 1 }, { unique: true });
 const orderSchema = new Schema({ number: String, quotation: { ...ref('Quotation'), unique: true }, customer: { type: Schema.Types.ObjectId, refPath: 'customerModel' }, customerType: { type: String, enum: ['crm', 'registered'], default: 'crm' }, customerModel: { type: String, enum: ['SalesCustomer', 'Customer'], default: 'SalesCustomer' }, salesperson: ref('User'), machines: [ref('Machine')], total: Number, status: { type: String, default: 'Awaiting installation' } }, { timestamps: true });
+orderSchema.add({
+  engineer: ref('Engineer'),
+  assignedBy: ref('User'),
+  assignedAt: Date,
+  installationStatus: { type: String, enum: ['Unassigned', 'Assigned', 'In progress', 'Installed'], default: 'Unassigned' }
+});
+orderSchema.index({ engineer: 1, installationStatus: 1, createdAt: -1 });
 export const SalesCustomer = model('SalesCustomer', crmSchema);
 export const Product = model('Product', productSchema);
 export const Quotation = model('Quotation', quoteSchema);

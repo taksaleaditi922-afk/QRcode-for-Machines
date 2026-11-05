@@ -8,8 +8,9 @@ import { Router } from 'express';
 import mongoose from 'mongoose';
 import { randomUUID } from 'node:crypto';
 import { body, param } from 'express-validator';
+import QRCode from 'qrcode';
 import { authenticate, asyncHandler, validate } from './middleware.js';
-import { User, Machine, Customer } from './models.js';
+import { User, Machine, Customer, Engineer, EngineerNotification } from './models.js';
 import { SalesCustomer, Product, Quotation, SalesOrder, SalesAudit, SalesRole } from './sales-models.js';
 import { calculate, transitions } from './sales-domain.js';
 import { config } from './config.js';
@@ -30,6 +31,7 @@ const permit = action => asyncHandler(async (req, res, next) => {
 const admin = (req, _res, next) => req.salesUser.role === 'admin' ? next() : next(fail('Admin required.', 403));
 const scope = req => req.salesUser.role === 'admin' ? {} : { salesperson: req.user.id };
 const id = [param('id').isMongoId(), validate];
+const searchRegex = value => new RegExp(String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
 router.get('/access', asyncHandler(async (req, res) => { const role = await SalesRole.findOne({ name: req.salesUser.role }); res.json({ ...(req.salesUser.role === 'admin' ? { orderConversionAvailable: await orderTransactionsAvailable() } : {}), role: req.salesUser.role, permissions: req.salesUser.role === 'admin' ? ['view', 'create', 'edit', 'approve', 'export'] : [...new Set([...(role?.permissions || ['view', 'create', 'edit', 'export']), 'create'])] }); }));
 router.get('/customers', permit('view'), asyncHandler(async (_req, res) => res.json({ items: await SalesCustomer.find({ deletedAt: null }).select('-changeHistory').sort({ createdAt: -1 }) })));
 const cv = [...customerValidators(), validate];
@@ -54,6 +56,38 @@ router.patch('/customers/:id', permit('edit'), id, cv, asyncHandler(async (req, 
   if (!record) throw fail('Customer changed. Reload and review changes.', 409);
   await audit(req, 'customer', record, 'edit', before); res.json(record);
 }));
+router.post('/customers/:id/purchases', admin, id, [
+  body('product').isMongoId(),
+  body('purchaseDate').isISO8601(),
+  body('quantity').isInt({ min: 1, max: 100000 }),
+  body('serialNumber').optional({ values: 'falsy' }).isString().isLength({ max: 200 }),
+  body('modelNumber').optional({ values: 'falsy' }).isString().isLength({ max: 200 }),
+  body('warrantyEndDate').optional({ values: 'falsy' }).isISO8601(),
+  validate
+], asyncHandler(async (req, res) => {
+  const [customer, product] = await Promise.all([
+    SalesCustomer.findOne({ _id: req.params.id, deletedAt: null }),
+    Product.findOne({ _id: req.body.product, active: true, itemType: { $ne: 'service' } })
+  ]);
+  if (!customer) throw fail('Customer not found.', 404);
+  if (!product) throw fail('Choose an active catalogue product.');
+  const before = customer.toObject();
+  customer.purchaseHistory.push({
+    product: product._id,
+    productName: product.name,
+    make: product.make,
+    model: product.model,
+    purchaseDate: new Date(req.body.purchaseDate),
+    quantity: Number(req.body.quantity),
+    serialNumber: req.body.serialNumber?.trim(),
+    modelNumber: req.body.modelNumber?.trim(),
+    warrantyEndDate: req.body.warrantyEndDate ? new Date(req.body.warrantyEndDate) : undefined,
+    createdBy: req.user.id
+  });
+  await customer.save();
+  await audit(req, 'customer_purchase', customer, 'map_purchase', before);
+  res.status(201).json(customer);
+}));
 router.get('/products', permit('view'), asyncHandler(async (req, res) => {
   const filter = { active: true }; if (req.query.search) filter.$text = { $search: String(req.query.search).slice(0, 100) };
   res.json({ items: await Product.find(filter).limit(100).sort({ name: 1 }) });
@@ -75,7 +109,139 @@ router.patch('/products/:id', admin, id, asyncHandler(async (req, res) => {
 router.get('/quotations', permit('view'), asyncHandler(async (req, res) => {
   let filter = {};
   if (req.salesUser.role !== 'admin') { const admins = await User.find({ role: 'admin' }).distinct('_id'); filter = { $or: [{ salesperson: req.user.id }, { createdByRole: 'admin' }, { createdByRole: { $exists: false }, salesperson: { $in: admins } }] }; }
-  res.json({ items: await Quotation.find({ ...filter, deletedAt: null }).sort({ createdAt: -1 }).limit(200) });
+  const items = await Quotation.find({ ...filter, deletedAt: null }).sort({ createdAt: -1 }).limit(200);
+  const machines = await Machine.find({ quotation: { $in: items.map(item => item._id) }, qrImage: { $exists: true }, qrDeletedAt: null }).select('quotation machineCode qrUrl qrImage status createdAt').lean();
+  const byQuotation = new Map();
+  for (const machine of machines) {
+    const key = String(machine.quotation);
+    if (!byQuotation.has(key)) byQuotation.set(key, []);
+    byQuotation.get(key).push(machine);
+  }
+  res.json({ items: items.map(item => ({ ...item.toJSON(), qrCodes: byQuotation.get(String(item._id)) || [] })) });
+}));
+router.get('/customers/:id/qr-codes', permit('view'), id, asyncHandler(async (req, res) => {
+  const customer = await SalesCustomer.findOne({ _id: req.params.id, deletedAt: null }).select('_id');
+  if (!customer) throw fail('Customer not found.', 404);
+  const machines = await Machine.find({ salesCustomer: customer._id, quotation: { $ne: null }, qrImage: { $exists: true }, qrDeletedAt: null }).select('machineCode qrUrl qrImage status quotation createdAt').sort({ createdAt: -1 }).lean();
+  const quotations = await Quotation.find({ _id: { $in: machines.map(machine => machine.quotation).filter(Boolean) } }).select('number').lean();
+  const quoteNumbers = new Map(quotations.map(quote => [String(quote._id), quote.number]));
+  res.json({ items: machines.map(machine => ({ ...machine, quotationNumber: quoteNumbers.get(String(machine.quotation)) || '' })) });
+}));
+router.get('/qr-archive', permit('view'), asyncHandler(async (req, res) => {
+  const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
+  const limit = Math.min(50, Math.max(1, Number.parseInt(req.query.limit, 10) || 20));
+  const term = String(req.query.search || '').trim().slice(0, 100);
+  const filter = { qrImage: { $exists: true }, qrDeletedAt: null, ...(req.salesUser.role === 'admin' ? {} : { salesperson: req.user.id }) };
+  if (term) {
+    const expression = searchRegex(term);
+    const [quotes, crmRecords, registered] = await Promise.all([
+      Quotation.find({ number: expression }).select('_id').lean(),
+      SalesCustomer.find({ deletedAt: null }).select('name mobile'),
+      Customer.find({ deletedAt: null, $or: [{ name: expression }, { mobile: expression }] }).select('_id').lean()
+    ]);
+    const crm = crmRecords.filter(customer => expression.test(customer.name || '') || expression.test(customer.mobile || ''));
+    filter.$or = [
+      { machineCode: expression },
+      ...(quotes.length ? [{ quotation: { $in: quotes.map(item => item._id) } }] : []),
+      ...(crm.length ? [{ salesCustomer: { $in: crm.map(item => item._id) } }] : []),
+      ...(registered.length ? [{ registeredCustomer: { $in: registered.map(item => item._id) } }] : [])
+    ];
+  }
+  const [total, machines] = await Promise.all([
+    Machine.countDocuments(filter),
+    Machine.find(filter).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean()
+  ]);
+  const customerIds = [...machines.map(machine => machine.salesCustomer).filter(Boolean), ...machines.map(machine => machine.registeredCustomer).filter(Boolean)];
+  const quoteIds = machines.map(machine => machine.quotation).filter(Boolean);
+  const [crm, registered, quotations] = await Promise.all([
+    SalesCustomer.find({ _id: { $in: customerIds } }).select('name mobile'),
+    Customer.find({ _id: { $in: customerIds } }).select('name mobile').lean(),
+    Quotation.find({ _id: { $in: quoteIds } }).select('number').lean()
+  ]);
+  const orders = await SalesOrder.find({ machines: { $in: machines.map(machine => machine._id) } })
+    .select('number machines engineer installationStatus assignedAt')
+    .populate('engineer', 'name mobile active')
+    .lean();
+  const assignedEngineers = await Engineer.find({ _id: { $in: machines.map(machine => machine.assignedEngineer).filter(Boolean) } })
+    .select('name mobile active')
+    .lean();
+  const customerMap = new Map([...crm.map(item => item.toObject({ getters: true })), ...registered].map(item => [String(item._id), item]));
+  const quoteMap = new Map(quotations.map(item => [String(item._id), item.number]));
+  const engineerMap = new Map(assignedEngineers.map(engineer => [String(engineer._id), engineer]));
+  const assignmentMap = new Map();
+  for (const order of orders) {
+    for (const machineId of order.machines) {
+      assignmentMap.set(String(machineId), {
+        orderId: String(order._id),
+        orderNumber: order.number,
+        status: order.installationStatus || 'Unassigned',
+        assignedAt: order.assignedAt,
+        engineer: order.engineer || null
+      });
+    }
+  }
+  const items = machines.map(machine => {
+    const legacy = assignmentMap.get(String(machine._id)) || {};
+    const machineAssigned = Boolean(machine.assignedEngineer);
+    const machineStatus = machine.installationStatus && machine.installationStatus !== 'Unassigned'
+      ? machine.installationStatus
+      : legacy.status || 'Unassigned';
+    return {
+      ...machine,
+      customer: customerMap.get(String(machine.salesCustomer || machine.registeredCustomer)) || null,
+      quotationNumber: quoteMap.get(String(machine.quotation)) || '',
+      assignment: {
+        ...legacy,
+        status: machineStatus,
+        assignedAt: machine.assignedAt || legacy.assignedAt,
+        engineer: machineAssigned ? engineerMap.get(String(machine.assignedEngineer)) || null : legacy.engineer || null
+      }
+    };
+  });
+  res.json({ items, page, limit, total, pages: Math.ceil(total / limit) });
+}));
+router.post('/qr-archive/:id/assign', admin, id, [body('engineer').isMongoId(), validate], asyncHandler(async (req, res) => {
+  const [machine, engineer] = await Promise.all([
+    Machine.findOne({ _id: req.params.id, qrImage: { $exists: true }, qrDeletedAt: null }),
+    Engineer.findOne({ _id: req.body.engineer, active: true }).select('name mobile')
+  ]);
+  if (!machine) throw fail('QR code not found in the archive.', 404);
+  if (!engineer) throw fail('Choose an active engineer.');
+  if (machine.status === 'installed' || machine.installationStatus === 'Installed') throw fail('Completed installations cannot be reassigned.', 409);
+  const order = await SalesOrder.findOne({ machines: machine._id }).populate('customer').populate('quotation', 'number');
+  if (!order) throw fail('This QR code is not linked to an installation order.', 409);
+  const changedEngineer = String(machine.assignedEngineer || order.engineer || '') !== String(engineer._id);
+  machine.assignedEngineer = engineer._id;
+  machine.assignedBy = req.user.id;
+  machine.assignedAt = new Date();
+  machine.installationStatus = machine.installationStatus === 'In progress' ? 'In progress' : 'Assigned';
+  await machine.save();
+  if (changedEngineer) {
+    const customerName = order.customer?.name || 'Customer';
+    const address = order.customer?.address || '';
+    const quotationNumber = order.quotation?.number || order.number;
+    await EngineerNotification.create({
+      engineer: engineer._id,
+      order: order._id,
+      title: 'Installation assigned',
+      message: `${customerName}${address ? ` · ${address}` : ''} · ${quotationNumber} · QR: ${machine.machineCode}`,
+      customerName,
+      address,
+      quotationNumber,
+      qrNumbers: [machine.machineCode]
+    });
+  }
+  await audit(req, 'machine', machine, 'assign_engineer');
+  res.json({ machine, engineer: { _id: engineer._id, name: engineer.name, mobile: engineer.mobile } });
+}));
+router.delete('/qr-archive/:id', admin, id, asyncHandler(async (req, res) => {
+  const machine = await Machine.findOneAndUpdate(
+    { _id: req.params.id, qrImage: { $exists: true }, qrDeletedAt: null },
+    { $set: { qrDeletedAt: new Date() } },
+    { new: true }
+  ).select('_id machineCode');
+  if (!machine) throw fail('QR code not found in the archive.', 404);
+  res.json({ message: 'QR code removed from the archive.' });
 }));
 router.post('/quotations', [body('clientId').isUUID(), body('customer').isMongoId(), body('customerType').optional().isIn(['crm', 'registered']), body('validUntil').isISO8601(), body('terms').isLength({ max: 4000 }), validate], asyncHandler(async (req, res) => {
   const existing = await Quotation.findOne({ salesperson: req.user.id, clientId: req.body.clientId }); if (existing) { if (existing.deletedAt) throw fail('This quotation was deleted. Start a new quotation.', 409); return res.json(existing); }
@@ -138,7 +304,9 @@ async function createQuotationOrder(req, approve = false) {
       if (!p) throw fail(`Insufficient stock for ${item.name}.`, 409);
       for (let i = 0; i < item.quantity; i++) {
         const machineCode = randomUUID().replaceAll('-', '').toUpperCase();
-        const [m] = await Machine.create([{ machineCode, qrUrl: `${config.publicUrl}/m/${machineCode}`, productType: item.name, model: item.model, ...(quote.customerType === 'registered' ? { registeredCustomer: quote.customer } : { salesCustomer: quote.customer }), salesperson: quote.salesperson, quotation: quote._id }], { session }); machines.push(m._id);
+          const qrUrl = `${config.publicUrl}/m/${machineCode}`;
+          const qrImage = await QRCode.toDataURL(qrUrl, { width: 512, margin: 2, errorCorrectionLevel: 'H' });
+          const [m] = await Machine.create([{ machineCode, qrUrl, qrImage, productType: item.name, model: item.model, ...(quote.customerType === 'registered' ? { registeredCustomer: quote.customer } : { salesCustomer: quote.customer }), salesperson: quote.salesperson, quotation: quote._id }], { session }); machines.push(m._id);
       }
     }
     [order] = await SalesOrder.create([{ number: `SO-${quote.number}`, quotation: quote._id, customer: quote.customer, customerType: quote.customerType || 'crm', customerModel: CustomerModel.modelName, salesperson: quote.salesperson, machines, status: machines.length ? 'Awaiting installation' : 'Service order created', total: quote.totals.total }], { session });
@@ -155,10 +323,55 @@ router.post('/quotations/:id/approve', admin, id, asyncHandler(async (req, res) 
 }));
 router.post('/quotations/:id/order', admin, id, asyncHandler(async (req, res) => res.status(201).json(await createQuotationOrder(req))));
 router.get('/orders', admin, asyncHandler(async (req, res) => {
-  const orders = await SalesOrder.find(scope(req)).sort({ createdAt: -1 }).limit(200);
+  const orderScope = scope(req);
+  const [total, orders] = await Promise.all([
+    SalesOrder.countDocuments(orderScope),
+    SalesOrder.find(orderScope).sort({ createdAt: -1 }).limit(200)
+  ]);
   const expected = new Map(orders.map(order => [order.id, order.machines.length]));
-  await SalesOrder.populate(orders, [{ path: 'machines' }, { path: 'customer' }]);
-  res.json({ items: orders.map(order => ({ ...order.toJSON(), missingMachineCount: expected.get(order.id) - order.machines.length })) });
+  await SalesOrder.populate(orders, [{ path: 'machines', select: 'machineCode status assignedEngineer installationStatus' }, { path: 'customer' }, { path: 'engineer', select: 'name mobile active' }]);
+  const items = orders
+    .filter(order => !order.machines.length || order.machines.some(machine =>
+      machine.status !== 'installed' &&
+      !(machine.assignedEngineer || order.engineer)
+    ))
+    .map(order => ({ ...order.toJSON(), missingMachineCount: expected.get(order.id) - order.machines.length }));
+  res.json({ items, total });
+}));
+router.post('/orders/:id/assign', admin, id, [body('engineer').isMongoId(), validate], asyncHandler(async (req, res) => {
+  const [order, engineer] = await Promise.all([
+    SalesOrder.findById(req.params.id).populate('customer').populate('quotation', 'number').populate('machines', 'machineCode'),
+    Engineer.findOne({ _id: req.body.engineer, active: true }).select('name')
+  ]);
+  if (!order) throw fail('Order not found.', 404);
+  if (!engineer) throw fail('Choose an active engineer.');
+  if (order.installationStatus === 'Installed') throw fail('Completed installations cannot be reassigned.', 409);
+  if (!order.machines.length) throw fail('This order has no machines to install.', 409);
+  const changedEngineer = String(order.engineer || '') !== String(engineer._id);
+  order.engineer = engineer._id;
+  order.assignedBy = req.user.id;
+  order.assignedAt = new Date();
+  order.installationStatus = order.installationStatus === 'In progress' ? 'In progress' : 'Assigned';
+  order.status = order.installationStatus === 'In progress' ? 'In progress' : 'Assigned';
+  await order.save();
+  if (changedEngineer) {
+    const customerName = order.customer?.name || 'Customer';
+    const address = order.customer?.address || '';
+    const quotationNumber = order.quotation?.number || order.number;
+    const qrNumbers = order.machines.map(machine => machine.machineCode);
+    await EngineerNotification.create({
+      engineer: engineer._id,
+      order: order._id,
+      title: 'Installation assigned',
+      message: `${customerName}${address ? ` · ${address}` : ''} · ${quotationNumber} · QR: ${qrNumbers.join(', ')}`,
+      customerName,
+      address,
+      quotationNumber,
+      qrNumbers
+    });
+  }
+  await audit(req, 'order', order, 'assign_engineer');
+  res.json({ ...order.toJSON(), engineer: { _id: engineer._id, name: engineer.name } });
 }));
 router.get('/roles', admin, asyncHandler(async (_req, res) => res.json({ items: await SalesRole.find() })));
 router.put('/roles/sales', admin, [body('permissions').isArray(), body('permissions.*').isIn(['view', 'create', 'edit', 'approve', 'export']), validate], asyncHandler(async (req, res) => {

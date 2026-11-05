@@ -40,6 +40,14 @@ const machineSchema = new Schema({
   status: { type: String, enum: ['generated', 'installed', 'registered'], default: 'generated', index: true },
   productType: String, model: String, serialNumber: { type: String, index: true }
 }, { timestamps: true });
+machineSchema.add({
+  qrImage: { type: String, maxlength: 200000 },
+  qrDeletedAt: { type: Date, default: null, index: true },
+  assignedEngineer: { type: Schema.Types.ObjectId, ref: 'Engineer', index: true },
+  assignedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+  assignedAt: Date,
+  installationStatus: { type: String, enum: ['Unassigned', 'Assigned', 'In progress', 'Installed'], default: 'Unassigned', index: true }
+});
 machineSchema.index({ createdAt: -1 });
 const installationSchema = new Schema({
   machine: { type: Schema.Types.ObjectId, ref: 'Machine', required: true, unique: true },
@@ -112,3 +120,16 @@ export const Ticket = model('Ticket', ticketSchema);
 export const Engineer = model('Engineer', engineerSchema);
 export const User = model('User', userSchema);
 export const OtpChallenge = model('OtpChallenge', otpSchema);
+const engineerNotificationSchema = new Schema({
+  engineer: { type: Schema.Types.ObjectId, ref: 'Engineer', required: true, index: true },
+  order: { type: Schema.Types.ObjectId, ref: 'SalesOrder', required: true },
+  title: { type: String, required: true, maxlength: 200 },
+  message: { type: String, required: true, maxlength: 2000 },
+  customerName: { type: String, required: true, maxlength: 200 },
+  address: { type: String, maxlength: 1000 },
+  quotationNumber: { type: String, required: true, maxlength: 100 },
+  qrNumbers: { type: [String], default: [] },
+  readAt: Date
+}, { timestamps: true });
+engineerNotificationSchema.index({ engineer: 1, readAt: 1, createdAt: -1 });
+export const EngineerNotification = model('EngineerNotification', engineerNotificationSchema);

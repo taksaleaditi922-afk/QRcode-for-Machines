@@ -96,7 +96,7 @@ router.post('/sales/:id/payments', asyncHandler(async (req, res) => {
   const sale = await findSale(req); const data = parse(paymentInput, req.body);
   if (data.amount > sale.totalAmount) throw fail('An instalment cannot exceed the sale amount.');
   let payment = await Payment.findOne({ recordedBy: req.user.id, requestId: data.requestId });
-  if (payment && (String(payment.saleId) !== sale.id || payment.amount !== data.amount || payment.method !== data.method || payment.reference !== data.reference)) throw fail('Request ID was already used for another payment.', 409);
+  if (payment && (String(payment.saleId) !== sale.id || payment.amount !== data.amount || payment.method !== data.method || payment.reference !== data.reference || payment.proofUrl !== data.proofUrl)) throw fail('Request ID was already used for another payment.', 409);
   if (!payment) {
     if (data.method === 'online' && !(config.razorpayKeyId && config.razorpayKeySecret && config.razorpayWebhookSecret)) throw fail('Razorpay credentials and webhook secret must be configured before online payments.', 503);
     try { payment = await Payment.create({ ...data, saleId: sale._id, salespersonId: sale.salespersonId, recordedBy: req.user.id, audit: [event(req, 'recorded')] }); } catch (e) { if (e.code === 11000) throw fail('Payment request already processed. Refresh.', 409); throw e; }

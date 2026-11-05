@@ -19,6 +19,7 @@ import { config } from './config.js';
 import { connectToDatabase } from './db.js';
 import router from './routes.js';
 import salesRouter from './sales-routes.js';
+import installationAssignmentRouter from './installation-assignment-routes.js';
 
 const app = express();
 app.set('trust proxy', 1);
@@ -47,6 +48,7 @@ app.use('/api', paymentRouter);
 app.use('/api', nearbyRouter);
 app.use('/api', fieldRouter);
 app.use('/api/sales', salesRouter);
+app.use('/api', installationAssignmentRouter);
 app.use('/api', router);
 app.use((req, res) => res.status(404).json({ message: 'The requested API route was not found.' }));
 app.use((error, _req, res, _next) => {

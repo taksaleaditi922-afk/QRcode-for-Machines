@@ -1,4 +1,5 @@
 import EngineerInstallation from './EngineerInstallation.jsx';
+import EngineerAssignments from './EngineerAssignments.jsx';
 import EngineerAttendance from './EngineerAttendance.jsx';
 import SalesWorkspace from './SalesWorkspace.jsx';
 import SalesPayments from './SalesPayments.jsx';
@@ -18,11 +19,11 @@ export function SalesLogin() {
   async function submit(e) { e.preventDefault(); setBusy(true); setError(''); try { const data = await request('/auth/sales/login', { method: 'POST', body: JSON.stringify({ email, password }) }); localStorage.setItem('sales-token', data.token); localStorage.setItem('sales-user', JSON.stringify(data.user)); localStorage.setItem('vr1-active-role', 'sales'); navigate(loginDestination('/sales'), { replace: true }); } catch (e) { setError(e.message); } finally { setBusy(false); } }
   return <main className="field-login"><div className="field-login-brand">{brand.name}<small>VR1 FIELD APP</small></div><section className="panel field-login-card"><span className="eyebrow">SALESPERSON LOGIN</span><h1>Your customers.<br />Your field workspace.</h1><p>Update customers, create quotations and track your expense claims.</p><form className="form-stack" onSubmit={submit}><label className="field-label">Work email<input type="email" autoComplete="username" required value={email} onChange={e => setEmail(e.target.value)} /></label><label className="field-label">Password<input type="password" autoComplete="current-password" required value={password} onChange={e => setPassword(e.target.value)} /></label>{error && <div className="alert-error" role="alert">{error}</div>}<button className="button button-primary button-full" disabled={busy}>{busy ? 'Signing in…' : 'Sign in as salesperson'}</button></form><nav className="field-login-links"><Link to="/login">Admin login</Link><Link to="/engineer">Engineer login</Link></nav></section></main>;
 }
-export default function FieldPortal({ engineer = false, expenses = false, quotations = false, nearby = false, payments = false, attendance = false, installation = false }) {
+export default function FieldPortal({ engineer = false, expenses = false, quotations = false, nearby = false, payments = false, attendance = false, installation = false, assignments = false }) {
   const prefix = engineer ? 'engineer' : 'sales';
   const token = localStorage.getItem(prefix + '-token');
   const localUser = readUser(prefix + '-user');
-  const active = installation ? 'installation' : attendance ? 'attendance' : payments ? 'payments' : nearby ? 'nearby' : expenses ? 'expenses' : quotations ? 'quotations' : 'customers';
+  const active = installation ? 'installation' : assignments ? 'assignments' : attendance ? 'attendance' : payments ? 'payments' : nearby ? 'nearby' : expenses ? 'expenses' : quotations ? 'quotations' : 'customers';
   const [user, setUser] = useState(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -46,7 +47,7 @@ export default function FieldPortal({ engineer = false, expenses = false, quotat
   return <FieldAppShell role={prefix} user={user} hideNavigation={!user} active={active} onLogout={logout}>
     {error && <div className="alert-error" role="alert">{error}</div>}
     {!user ? <p role="status">{loading ? 'Verifying your account…' : 'Your account could not be verified. Sign out and sign in again.'}</p> : <>
-      {active === 'installation' ? <EngineerInstallation /> : active === 'attendance' ? <EngineerAttendance token={token} /> : active === 'quotations' ? <SalesWorkspace user={user} token={token} fieldMode /> : active === 'payments' ? <SalesPayments token={token} /> : active === 'nearby' ? <NearbyCustomers token={token} /> : active === 'expenses' ? <FinanceWorkspace token={token} /> : active === 'customers' ? <>
+      {active === 'installation' ? <EngineerInstallation /> : active === 'assignments' ? <EngineerAssignments token={token} /> : active === 'attendance' ? <EngineerAttendance token={token} /> : active === 'quotations' ? <SalesWorkspace user={user} token={token} fieldMode /> : active === 'payments' ? <SalesPayments token={token} /> : active === 'nearby' ? <NearbyCustomers token={token} /> : active === 'expenses' ? <FinanceWorkspace token={token} /> : active === 'customers' ? <>
         <div className="staff-welcome"><span className="eyebrow">{engineer ? 'YOUR FIELD WORKSPACE' : `HELLO, ${user.name.split(' ')[0].toUpperCase()}`}</span><h1>Customers</h1><p>{engineer ? 'Find customer contacts and equipment details while on the move.' : 'Find customers and update their details.'}</p></div>
         <CustomerDirectory token={token} role={user.role} />
       </> : null}

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { Camera, ClipboardList, Menu, Receipt, Wrench, X } from 'lucide-react';
+import { Camera, ClipboardList, Menu, Receipt, Wrench, X, ClipboardCheck } from 'lucide-react';
 import './engineer-menu.css';
 
 export default function EngineerMenu({ attendanceTarget = '/engineer/attendance' }) {
@@ -27,7 +27,7 @@ export default function EngineerMenu({ attendanceTarget = '/engineer/attendance'
       <button className="engineer-menu-backdrop" aria-label="Close engineer menu" tabIndex={-1} onClick={dismiss} />
       <aside id="engineer-sidebar" className="engineer-sidebar" role="dialog" aria-modal="true" aria-label="Engineer menu">
         <header><div><small>ENGINEER APP</small><strong>Your workspace</strong></div><button ref={close} type="button" aria-label="Close engineer menu" onClick={dismiss}><X size={22} /></button></header>
-        <nav aria-label="Engineer app navigation">{[{ to: /^\/m\/[^/]+\/engineer$/.test(location.pathname) ? location.pathname : '/engineer/installation', label: 'Installation', Icon: Wrench }, { to: '/engineer/expenses', label: 'Expense claims', Icon: Receipt }, { to: attendanceTarget, label: 'Attendance', Icon: Camera }, { to: '/engineer', label: 'My jobs', Icon: ClipboardList }].map(({ to, label, Icon }) => <Link key={label} to={to} onClick={() => { dismiss(); if (to.includes('#')) requestAnimationFrame(() => document.getElementById(to.split('#')[1])?.scrollIntoView({ block: 'center', behavior: 'smooth' })); }} aria-current={location.pathname === to ? 'page' : undefined}><Icon size={21} /><span>{label}</span></Link>)}</nav>
+        <nav aria-label="Engineer app navigation">{[{ to: '/engineer/assignments', label: 'Assigned installations', Icon: ClipboardCheck }, { to: /^\/m\/[^/]+\/engineer$/.test(location.pathname) ? location.pathname : '/engineer/installation', label: 'Installation', Icon: Wrench }, { to: '/engineer/expenses', label: 'Expense claims', Icon: Receipt }, { to: attendanceTarget, label: 'Attendance', Icon: Camera }, { to: '/engineer', label: 'My jobs', Icon: ClipboardList }].map(({ to, label, Icon }) => <Link key={label} to={to} onClick={() => { dismiss(); if (to.includes('#')) requestAnimationFrame(() => document.getElementById(to.split('#')[1])?.scrollIntoView({ block: 'center', behavior: 'smooth' })); }} aria-current={location.pathname === to ? 'page' : undefined}><Icon size={21} /><span>{label}</span></Link>)}</nav>
       </aside>
     </div>}
   </div>;

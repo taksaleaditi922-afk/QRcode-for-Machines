@@ -1,6 +1,7 @@
 ﻿const money = n => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format((n || 0) / 100);
+import CustomerAccount from '../CustomerAccount.jsx';
 const date = v => v ? new Date(v).toLocaleDateString('en-IN') : 'Not recorded';
-export default function ScanDetails({ data, customerView = false }) {
+export default function ScanDetails({ data, customerView = false, token }) {
   const c = data.customer;
   return <div className="qr-scan-details">
     <section className="panel qr-management">
@@ -20,5 +21,6 @@ export default function ScanDetails({ data, customerView = false }) {
     <section className="panel qr-management"><h2>Payment status</h2><p>Verified payment status is not available.</p>
       {data.payment?.recordedInvoices?.length > 0 && <><h3>Recorded invoices</h3>{data.payment.recordedInvoices.map((r, i) => <p key={i}>{r.reference} · {money(r.amount)} · {r.status} (recorded)<br />{date(r.collectedDate || r.date)}</p>)}</>}
     </section>
+    {customerView && token && <CustomerAccount token={token} />}
   </div>;
 }

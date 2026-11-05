@@ -1,0 +1,23 @@
+.engineer-assignment-card{padding:20px;display:grid;gap:12px}
+.engineer-assignment-card>header{display:flex;align-items:start;justify-content:space-between;gap:12px}
+.engineer-assignment-card h2{margin:5px 0;font-size:20px}
+.engineer-assignment-card>p{margin:0;color:var(--muted);font-size:13px;line-height:1.6;overflow-wrap:anywhere}
+.engineer-assignment-machines{display:grid;gap:10px}
+.engineer-assignment-machines>a{display:grid;grid-template-columns:64px minmax(0,1fr) auto;align-items:center;gap:12px;padding:12px;border:1px solid var(--line);border-radius:12px;color:inherit;text-decoration:none}
+.engineer-assignment-machines img{width:64px;height:64px;object-fit:contain}
+.engineer-assignment-machines span{display:grid;gap:5px;min-width:0;overflow-wrap:anywhere}
+.engineer-assignment-machines small{color:var(--muted)}
+.engineer-assignment-machines strong{font-size:12px;color:var(--green)}
+.engineer-notifications{position:relative}
+.engineer-notification-trigger{position:relative;width:42px;height:42px;display:grid;place-items:center;border:1px solid #e3ece6;border-radius:12px;background:#fff;color:#486659}
+.engineer-notification-trigger>span{position:absolute;right:-5px;top:-5px;min-width:19px;height:19px;padding:0 4px;display:grid;place-items:center;border-radius:10px;background:#c43a32;color:#fff;font-size:10px;font-weight:800}
+.engineer-notification-panel{position:absolute;right:0;top:50px;z-index:40;width:min(380px,calc(100vw - 28px));max-height:70vh;overflow:auto;padding:14px;border:1px solid #dfe8e2;border-radius:14px;background:#fff;box-shadow:0 14px 40px #162b201f}
+.engineer-notification-panel>header{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+.engineer-notification-panel>header button{width:34px;height:34px;border:0;background:transparent}
+.engineer-notification-panel>button{display:grid;gap:5px;width:100%;padding:12px 8px;border:0;border-top:1px solid #e5ece7;background:transparent;color:#243f32;text-align:left}
+.engineer-notification-panel>button.unread{background:#edf6f0}
+.engineer-notification-panel>button span,.engineer-notification-panel>button small{font-size:11px;line-height:1.5;overflow-wrap:anywhere}
+.engineer-notification-panel>button small{color:#718276}
+.dark-mode .engineer-notification-panel{background:#1e3128;border-color:#344e40;color:#e5eee8}
+.dark-mode .engineer-notification-panel>button{color:#e5eee8;border-color:#344e40}
+@media(max-width:480px){.engineer-assignment-machines>a{grid-template-columns:56px minmax(0,1fr)}.engineer-assignment-machines img{width:56px;height:56px}.engineer-assignment-machines strong{grid-column:2}}

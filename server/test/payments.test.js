@@ -15,6 +15,9 @@ import { parse, paymentInput, dateFilter, signatureValid } from '../src/payment-
 test('payment validation rejects fractional paise, invalid dates and forged signatures', () => {
   for (const amount of [0, -1, 1.001, Infinity, '100']) assert.throws(() => parse(paymentInput, { requestId: randomUUID(), amount, method: 'cash' }));
   assert.throws(() => parse(paymentInput, { requestId: randomUUID(), amount: 100, method: 'UPI' }));
+  assert.throws(() => parse(paymentInput, { requestId: randomUUID(), amount: 100, method: 'UPI', reference: 'UTR-1' }));
+  assert.equal(parse(paymentInput, { requestId: randomUUID(), amount: 100, method: 'other' }).reference, '');
+  assert.equal(parse(paymentInput, { requestId: randomUUID(), amount: 100, method: 'UPI', reference: 'UTR-1', proofUrl: '/uploads/0123456789abcdef0123456789abcdef.png' }).method, 'UPI');
   for (const from of ['2026-02-30', '2026-99-99', '', ['2026-01-01']]) assert.throws(() => dateFilter({ from }));
   assert.throws(() => dateFilter({ from: '2026-02-01', to: '2026-01-01' }));
   assert.equal(signatureValid(Buffer.from('{}'), 'x', 'secret'), false);
@@ -61,7 +64,7 @@ test('sales, instalments, approvals, own-only access, refunds and signed webhook
     assert.equal((await Payment.findById(paymentId)).audit.filter(a => a.action === 'confirmed').length, 1);
     assert.equal((await call(salesperson, '/sales')).data.items[0].paymentStatus, 'partial'); assert.equal((await call(admin, '/sales')).data.items[0].approvalPending, 0);
     assert.equal((await call(other, '/me/revenue')).data.totals.netRevenue, 0);
-    const p2 = await call(salesperson, `/sales/${sale.data._id}/payments`, 'POST', { requestId: randomUUID(), amount: 600, method: 'UPI', reference: 'UPI-TEST-1' });
+    const p2 = await call(salesperson, `/sales/${sale.data._id}/payments`, 'POST', { requestId: randomUUID(), amount: 600, method: 'UPI', reference: 'UPI-TEST-1', proofUrl: '/uploads/0123456789abcdef0123456789abcdef.png' });
     await call(admin, `/payments/${p2.data.payment._id}/confirm`, 'PATCH');
     assert.equal((await call(salesperson, '/sales')).data.items[0].paymentStatus, 'paid');
     const refund = { requestId: randomUUID(), amount: 100, reason: '$literal reason preserved' };
