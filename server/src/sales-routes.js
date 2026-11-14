@@ -36,7 +36,7 @@ router.get('/access', asyncHandler(async (req, res) => { const role = await Sale
 router.get('/customers', permit('view'), asyncHandler(async (_req, res) => res.json({ items: await SalesCustomer.find({ deletedAt: null }).select('-changeHistory').sort({ createdAt: -1 }) })));
 const cv = [...customerValidators(), validate];
 function customerData(req) {
-  const fields = ['name', 'mobile', 'address', 'ownerName', 'managerName', 'managerMobile', 'source', 'location', 'competitorBrands'];
+  const fields = ['name', 'mobile', 'address', 'city', 'state', 'pinCode', 'ownerName', 'managerName', 'managerMobile', 'source', 'location', 'competitorBrands'];
   if (req.salesUser.role === 'admin') fields.push('grade', 'creditDays', 'creditLimit');
   return Object.fromEntries(fields.filter(k => req.body[k] !== undefined).map(k => [k, req.body[k]]));
 }

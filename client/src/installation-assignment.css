@@ -11,13 +11,14 @@
 .engineer-notifications{position:relative}
 .engineer-notification-trigger{position:relative;width:42px;height:42px;display:grid;place-items:center;border:1px solid #e3ece6;border-radius:12px;background:#fff;color:#486659}
 .engineer-notification-trigger>span{position:absolute;right:-5px;top:-5px;min-width:19px;height:19px;padding:0 4px;display:grid;place-items:center;border-radius:10px;background:#c43a32;color:#fff;font-size:10px;font-weight:800}
-.engineer-notification-panel{position:absolute;right:0;top:50px;z-index:40;width:min(380px,calc(100vw - 28px));max-height:70vh;overflow:auto;padding:14px;border:1px solid #dfe8e2;border-radius:14px;background:#fff;box-shadow:0 14px 40px #162b201f}
+.engineer-notification-panel{position:absolute;right:0;top:50px;z-index:40;box-sizing:border-box;width:min(380px,calc(100vw - 28px));max-height:min(70vh,560px);max-height:min(70dvh,560px);overflow:auto;overscroll-behavior:contain;padding:14px;border:1px solid #dfe8e2;border-radius:14px;background:#fff;box-shadow:0 14px 40px #162b201f}
 .engineer-notification-panel>header{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
 .engineer-notification-panel>header button{width:34px;height:34px;border:0;background:transparent}
-.engineer-notification-panel>button{display:grid;gap:5px;width:100%;padding:12px 8px;border:0;border-top:1px solid #e5ece7;background:transparent;color:#243f32;text-align:left}
+.engineer-notification-panel>button{display:grid;gap:5px;width:100%;min-width:0;padding:12px 8px;border:0;border-top:1px solid #e5ece7;background:transparent;color:#243f32;text-align:left}
 .engineer-notification-panel>button.unread{background:#edf6f0}
-.engineer-notification-panel>button span,.engineer-notification-panel>button small{font-size:11px;line-height:1.5;overflow-wrap:anywhere}
+.engineer-notification-panel>button b,.engineer-notification-panel>button span,.engineer-notification-panel>button small{min-width:0;font-size:11px;line-height:1.5;overflow-wrap:anywhere;word-break:break-word}
 .engineer-notification-panel>button small{color:#718276}
 .dark-mode .engineer-notification-panel{background:#1e3128;border-color:#344e40;color:#e5eee8}
 .dark-mode .engineer-notification-panel>button{color:#e5eee8;border-color:#344e40}
-@media(max-width:480px){.engineer-assignment-machines>a{grid-template-columns:56px minmax(0,1fr)}.engineer-assignment-machines img{width:56px;height:56px}.engineer-assignment-machines strong{grid-column:2}}
+@media(max-width:720px){.engineer-notification-panel{position:fixed;top:calc(env(safe-area-inset-top) + 76px);left:50%;right:auto;transform:translateX(-50%);width:min(380px,calc(100vw - 24px));max-height:min(calc(100vh - env(safe-area-inset-top) - 90px),560px);max-height:min(calc(100dvh - env(safe-area-inset-top) - 90px),560px)}}
+@media(max-width:480px){.engineer-assignment-machines>a{grid-template-columns:56px minmax(0,1fr)}.engineer-assignment-machines img{width:56px;height:56px}.engineer-assignment-machines strong{grid-column:2}.engineer-notification-panel{padding:12px;border-radius:12px}}

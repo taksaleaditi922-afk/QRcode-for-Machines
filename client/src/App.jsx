@@ -7,6 +7,7 @@ import { loginDestination, staffSession, safeReturnTo } from './qr/scan-session.
 import QRScanPage from './qr/QRScanPage.jsx';
 import CustomersPage from './CustomersPage.jsx';
 import FieldAppShell from './FieldAppShell.jsx';
+import AdminAttendance from './AdminAttendance.jsx';
 import AdminClaimNotifications from './ClaimNotifications.jsx';
 import FinanceWorkspace, { FinanceSummary } from './FinanceWorkspace.jsx';
 import FieldPortal, { SalesLogin } from './FieldPortal.jsx';
@@ -668,7 +669,7 @@ const navGroups = [
   { label: 'MAIN DASHBOARD', links: [{ to: '/admin', title: 'Main dashboard', icon: Gauge, end: true }, { to: '/admin/customers', title: 'Customers', icon: Users }, { to: '/admin/sales', title: 'Sales', icon: FileSpreadsheet }, { to: '/admin/service', title: 'Service', icon: LifeBuoy }, { to: '/admin/installation', title: 'Installation', icon: Wrench }, { to: '/admin/expenses', title: 'Expense approvals', icon: FileText }] },
   { label: 'SERVICE MANAGEMENT', serviceOnly: true, links: [{ to: '/admin/service/tickets', title: 'Service tickets', icon: LifeBuoy }, { to: '/admin/service/machines', title: 'Machines', icon: Factory }] },
   { label: 'SERVICE TOOLS', serviceOnly: true, adminOnly: true, links: [{ to: '/admin/service/qr-codes', title: 'QR generator', icon: QrCode }] },
-  { label: 'MANAGEMENT', adminOnly: true, links: [{ to: '/admin/service/team', title: 'Team members', icon: ShieldCheck }] }
+  { label: 'MANAGEMENT', adminOnly: true, links: [{ to: '/admin/attendance', title: 'Engineer attendance', icon: Camera }, { to: '/admin/service/team', title: 'Team members', icon: ShieldCheck }] }
 ];
 
 function AdminApp() {
@@ -698,6 +699,7 @@ function AdminApp() {
         <Route path="sales/*" element={user.role === 'admin' ? <SalesWorkspace user={user} /> : <Navigate to="/admin/service" replace />} />
         <Route path="installation" element={<InstallationModule />} />
         <Route path="expenses" element={user.role === 'admin' ? <FinanceWorkspace token={localStorage.getItem('nexus-token')} admin /> : <Navigate to="/admin/service" replace />} />
+        <Route path="attendance" element={user.role === 'admin' ? <AdminAttendance /> : <Navigate to="/admin/service" replace />} />
         <Route path="service" element={<Overview user={user} />} />
         <Route path="service/tickets" element={<DataPage type="tickets" title="Service tickets" description="Review, assign and track customer requests." canDelete={user.role === 'admin'} />} />
         <Route path="service/machines" element={<DataPage type="machines" title="Machines" description="Every machine in your connected fleet." canDelete={user.role === 'admin'} />} />

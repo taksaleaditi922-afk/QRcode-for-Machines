@@ -11,6 +11,7 @@ import { User, Engineer, Customer } from '../src/models.js';
 import { SalesCustomer } from '../src/sales-models.js';
 import { config } from '../src/config.js';
 import { parse, paymentInput, dateFilter, signatureValid } from '../src/payment-domain.js';
+import ExcelJS from 'exceljs';
 
 test('payment validation rejects fractional paise, invalid dates and forged signatures', () => {
   for (const amount of [0, -1, 1.001, Infinity, '100']) assert.throws(() => parse(paymentInput, { requestId: randomUUID(), amount, method: 'cash' }));
@@ -117,6 +118,19 @@ test('sales, instalments, approvals, own-only access, refunds and signed webhook
     const options = await call(salesperson, '/payment-options'); assert.ok(options.data.customers.some(c => c._id === customer.id && c.recordType === 'crm')); assert.ok(options.data.customers.some(c => c._id === registered.id && c.recordType === 'registered'));
     const existingSale = await call(salesperson, '/sales', 'POST', { requestId: randomUUID(), customerId: registered.id, customerType: 'registered', product: 'Existing customer sale', totalAmount: 100 }); assert.equal(existingSale.status, 201); assert.equal(existingSale.data.customerModel, 'Customer');
     const listed = await call(salesperson, '/sales'); assert.equal(listed.data.items.find(s => s._id === existingSale.data._id).customerId.name, registered.name);
+    assert.equal(listed.data.total, 2);
+    const exportResponse = await fetch(base + '/sales/export.xlsx', { headers: { Authorization: `Bearer ${jwt.sign({ id: admin.id, role: 'admin' }, config.jwtSecret)}` } });
+    assert.equal(exportResponse.status, 200);
+    assert.match(exportResponse.headers.get('content-type'), /spreadsheetml\.sheet/);
+    const salesWorkbook = new ExcelJS.Workbook(); await salesWorkbook.xlsx.load(Buffer.from(await exportResponse.arrayBuffer()));
+    assert.equal(salesWorkbook.getWorksheet('Sales').rowCount, 3);
+    const exportedCustomers = salesWorkbook.getWorksheet('Sales').getColumn(2).values;
+    assert.ok(exportedCustomers.includes('Payment workshop'));
+    assert.ok(exportedCustomers.includes('Existing machine customer'));
+    assert.equal(salesWorkbook.getWorksheet('Payments').rowCount > 1, true);
+    const ownExport = await fetch(base + '/sales/export.xlsx', { headers: { Authorization: `Bearer ${jwt.sign({ id: salesperson.id, role: 'sales' }, config.jwtSecret)}` } });
+    const ownWorkbook = new ExcelJS.Workbook(); await ownWorkbook.xlsx.load(Buffer.from(await ownExport.arrayBuffer()));
+    assert.equal(ownWorkbook.getWorksheet('Sales').rowCount, 3);
 
   } finally { globalThis.fetch = originalFetch; config.razorpayWebhookSecret = oldSecret; config.razorpayKeyId = oldKey; config.razorpayKeySecret = oldKeySecret; if (server) await new Promise(r => server.close(r)); await mongoose.disconnect(); await mongo.stop(); }
 });

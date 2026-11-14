@@ -32,7 +32,7 @@ test('customer CSV/XLSX templates, preview, import, validation and permissions',
     const template = await fetch(base + '/template', { headers: headers(admin) }); assert.equal(template.status, 200);
     const workbook = new ExcelJS.Workbook(); await workbook.xlsx.load(Buffer.from(await template.arrayBuffer()));
     const sheet = workbook.getWorksheet('Customers'); assert.equal(sheet.getRow(1).getCell(1).value, 'name'); assert.ok(workbook.getWorksheet('Instructions'));
-    sheet.addRow(['Excel Customer', '9000000020', 'Customer workshop Pune', 18.52, 73.85]);
+    sheet.addRow(['Excel Customer', '9000000020', 'Customer workshop Pune', 'Pune', 'Maharashtra', '411001', 18.52, 73.85]);
     const xlsx = await workbook.xlsx.writeBuffer();
     assert.equal((await upload(xlsx, 'customers.xlsx')).data.validCount, 1);
     assert.equal(await SalesCustomer.countDocuments(), 0);
@@ -45,7 +45,8 @@ test('customer CSV/XLSX templates, preview, import, validation and permissions',
     assert.equal((await upload('wrong,headers\nabc,def')).status, 422);
     assert.equal((await upload('name,mobile,address\n')).status, 422);
     assert.equal((await upload('bad', 'old.xls')).status, 422);
-    const excelResult = await upload(xlsx, 'customers.xlsx', false); assert.equal(excelResult.data.importedCount, 1);
+    const excelResult = await upload(xlsx, 'customers.xlsx', false); assert.equal(excelResult.status, 200, JSON.stringify(excelResult.data)); assert.equal(excelResult.data.importedCount, 1);
+    const excelCustomer = (await SalesCustomer.find()).find(customer => customer.mobile === '9000000020'); assert.equal(excelCustomer.city, 'Pune'); assert.equal(excelCustomer.state, 'Maharashtra'); assert.equal(excelCustomer.pinCode, '411001');
     const noGps = await upload('name,mobile,address\nNo GPS,9000000040,Complete customer address\n', 'customers.csv', false); assert.equal(noGps.status, 200); assert.equal(noGps.data.importedCount, 1); assert.equal((await SalesCustomer.find()).find(customer => customer.mobile === '9000000040').geocodingStatus, 'unavailable');
     const engineer = await Engineer.create({ name: 'Engineer', mobile: '9000000090' });
     for (const person of [sales, { id: engineer.id, role: 'engineer' }]) {

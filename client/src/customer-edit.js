@@ -1,5 +1,5 @@
 export function customerEditPayload(customer, role) {
-  const fields = ['name', 'mobile', 'address', 'ownerName', 'managerName', 'managerMobile', ...(customer.recordType === 'registered' ? ['email'] : ['source', 'competitorBrands', ...(role === 'admin' ? ['grade', 'creditDays', 'creditLimit'] : [])])];
+  const fields = ['name', 'mobile', 'address', 'city', 'state', 'pinCode', 'ownerName', 'managerName', 'managerMobile', ...(customer.recordType === 'registered' ? ['email'] : ['source', 'competitorBrands', ...(role === 'admin' ? ['grade', 'creditDays', 'creditLimit'] : [])])];
   const payload = Object.fromEntries(fields.filter(k => customer[k] !== undefined && customer[k] !== null).map(k => [k, typeof customer[k] === 'string' ? customer[k].trim() : customer[k]]));
   if (customer._id) payload.version = customer.version ?? customer.__v;
   const lat = customer.location?.latitude; const lng = customer.location?.longitude;

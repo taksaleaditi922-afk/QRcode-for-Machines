@@ -16,7 +16,7 @@ import { readFile, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
-import { Machine, Installation, Customer, Ticket, Engineer, User } from './models.js';
+import { Machine, Installation, Customer, Ticket, Engineer, EngineerAttendanceRecord, User } from './models.js';
 import { config } from './config.js';
 import { allowRoles, asyncHandler, authenticate, pageQuery, validate } from './middleware.js';
 import { createOtpChallenge, notifyBackOffice, notifyEngineerAssignment, sendCustomerConfirmation, verifyOtpChallenge } from './services.js';
@@ -475,16 +475,42 @@ router.get('/tickets/mine', customerMachine, asyncHandler(async (req, res) => {
 }));
 
 router.get('/engineer/attendance', authenticate, allowRoles('engineer'), asyncHandler(async (req, res) => {
-  if (!(await Engineer.exists({ _id: req.user.id, active: true }))) return res.status(403).json({ message: 'Your engineer account is not active.' });
-  const [installations, tickets] = await Promise.all([
-    Installation.find({ engineer: req.user.id, 'serviceReport.attendancePhoto.url': { $exists: true } }).select('customerName serialNumber serviceReport location createdAt').sort({ createdAt: -1 }).limit(100).lean(),
-    Ticket.find({ assignedEngineer: req.user.id, 'serviceReport.attendancePhoto.url': { $exists: true } }).select('ticketNumber serviceReport updatedAt').sort({ updatedAt: -1 }).limit(100).lean()
+  const dateKey = istDateKey(new Date());
+  const [today, items] = await Promise.all([
+    EngineerAttendanceRecord.findOne({ engineer: req.user.id, dateKey }).lean(),
+    EngineerAttendanceRecord.find({ engineer: req.user.id }).sort({ punchOutAt: -1 }).limit(100).lean()
   ]);
-  const items = [
-    ...installations.map(i => ({ id: `installation-${i._id}`, type: 'Installation', customerName: i.customerName, reference: i.serialNumber, at: i.serviceReport.submittedAt || i.createdAt, photo: i.serviceReport.attendancePhoto, location: i.location })),
-    ...tickets.map(t => ({ id: `service-${t._id}`, type: 'Service', reference: t.ticketNumber, at: t.serviceReport.submittedAt || t.updatedAt, photo: t.serviceReport.attendancePhoto, location: t.serviceReport.location }))
-  ].sort((a, b) => new Date(b.at) - new Date(a.at)).slice(0, 100);
-  res.json({ items });
+  res.json({ today, items });
+}));
+
+router.post('/engineer/attendance/punch-out', authenticate, allowRoles('engineer'), [
+  body('punchOutPhoto.filename').isString().matches(/^[a-f0-9]{32}\.(jpg|png|webp)$/),
+  body('punchOutPhoto.url').isString().matches(/^\/uploads\/[a-f0-9]{32}\.(jpg|png|webp)$/),
+  validate
+], asyncHandler(async (req, res) => {
+  const dateKey = istDateKey(new Date());
+  try {
+    const record = await EngineerAttendanceRecord.create({
+      engineer: req.user.id,
+      engineerName: req.user.name,
+      dateKey,
+      punchOutAt: new Date(),
+      punchOutPhoto: req.body.punchOutPhoto
+    });
+    res.status(201).json({ today: record });
+  } catch (error) {
+    if (error?.code === 11000) throw Object.assign(new Error('You have already punched out today.'), { status: 409 });
+    throw error;
+  }
+}));
+
+router.get('/admin/engineer-attendance', authenticate, allowRoles('admin'), asyncHandler(async (req, res) => {
+  const { page, limit, skip } = pageQuery(req);
+  const [items, total] = await Promise.all([
+    EngineerAttendanceRecord.find().sort({ punchOutAt: -1 }).skip(skip).limit(limit).lean(),
+    EngineerAttendanceRecord.countDocuments()
+  ]);
+  res.json({ items, total, page, limit, pages: Math.ceil(total / limit) });
 }));
 
 router.get('/engineer/tickets', authenticate, allowRoles('engineer'), asyncHandler(async (req, res) => {

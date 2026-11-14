@@ -66,7 +66,7 @@ const installationSchema = new Schema({
 }, { timestamps: true });
 const customerSchema = new Schema({
   deletedAt: { type: Date, default: null, index: true }, deletedBy: { type: Schema.Types.ObjectId, ref: 'User' }, deletedByName: String,
-  lastEditedBy: String, lastEditedAt: Date, ownerName: String, managerName: String, managerMobile: String, changeHistory: [customerChangeSchema],
+  lastEditedBy: String, lastEditedAt: Date, ownerName: String, managerName: String, managerMobile: String, city: String, state: String, pinCode: String, changeHistory: [customerChangeSchema],
   name: { type: String, required: true },
   mobile: { type: String, required: true, index: true },
   email: String, address: String, location: { latitude: Number, longitude: Number }, machine: { type: Schema.Types.ObjectId, ref: 'Machine', required: true, unique: true },
@@ -99,6 +99,14 @@ const engineerSchema = new Schema({
   passwordHash: String,
   active: { type: Boolean, default: true }
 }, { timestamps: true });
+const engineerAttendanceSchema = new Schema({
+  engineer: { type: Schema.Types.ObjectId, ref: 'Engineer', required: true, index: true },
+  engineerName: { type: String, required: true, maxlength: 150 },
+  dateKey: { type: String, required: true, match: /^\d{4}-\d{2}-\d{2}$/ },
+  punchOutAt: { type: Date, required: true, default: Date.now },
+  punchOutPhoto: { type: photoSchema, required: true }
+}, { timestamps: true });
+engineerAttendanceSchema.index({ engineer: 1, dateKey: 1 }, { unique: true });
 const userSchema = new Schema({
   name: { type: String, required: true }, email: { type: String, required: true, unique: true, lowercase: true },
   passwordHash: { type: String, required: true }, role: { type: String, enum: ['admin', 'service', 'sales'], default: 'service' }
@@ -118,6 +126,7 @@ export const Installation = model('Installation', installationSchema);
 export const Customer = model('Customer', customerSchema);
 export const Ticket = model('Ticket', ticketSchema);
 export const Engineer = model('Engineer', engineerSchema);
+export const EngineerAttendanceRecord = model('EngineerAttendanceRecord', engineerAttendanceSchema);
 export const User = model('User', userSchema);
 export const OtpChallenge = model('OtpChallenge', otpSchema);
 const engineerNotificationSchema = new Schema({

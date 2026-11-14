@@ -5,6 +5,7 @@ import { SalesCustomer } from './sales-models.js';
 import { User, Customer } from './models.js';
 import { authenticate, allowRoles, asyncHandler } from './middleware.js';
 import { config } from './config.js';
+import ExcelJS from 'exceljs';
 import { fail, id, parse, saleInput, paymentInput, refundInput, dateFilter, signatureValid, paymentStatus } from './payment-domain.js';
 const router = Router();
 const admin = allowRoles('admin');
@@ -79,11 +80,115 @@ router.post('/sales', asyncHandler(async (req, res) => {
   const netPaid = await paid(sale._id); res.status(201).json({ ...sale.toObject(), netPaid, paymentStatus: paymentStatus(sale.totalAmount, netPaid) });
 }));
 router.get('/sales', asyncHandler(async (req, res) => {
-  const sales = await PaymentSale.find(own(req)).populate('customerId', 'name mobile').populate('salespersonId', 'name').sort({ createdAt: -1 }).limit(200);
+  const saleFilter = own(req);
+  const [sales, total] = await Promise.all([
+    PaymentSale.find(saleFilter).populate('customerId', 'name mobile').populate('salespersonId', 'name').sort({ createdAt: -1 }).limit(200),
+    PaymentSale.countDocuments(saleFilter)
+  ]);
   const balances = await Payment.aggregate([{ $match: { saleId: { $in: sales.map(s => s._id) }, status: { $in: ['pending', 'confirmed', 'refunded'] } } }, { $group: { _id: '$saleId', amount: { $sum: { $cond: [{ $in: ['$status', ['confirmed', 'refunded']] }, { $subtract: ['$amount', { $sum: '$refunds.amount' }] }, 0] } }, approvalPending: { $sum: { $cond: [{ $and: [{ $eq: ['$status', 'pending'] }, { $ne: ['$method', 'online'] }] }, '$amount', 0] } } } }]);
   const amounts = new Map(balances.map(row => [String(row._id), row.amount]));
   const pending = new Map(balances.map(row => [String(row._id), row.approvalPending]));
-  const items = sales.map(sale => { const netPaid = amounts.get(sale.id) || 0; return { ...sale.toObject(), approvalPending: pending.get(sale.id) || 0, netPaid, balance: Math.max(0, sale.totalAmount - netPaid), paymentStatus: paymentStatus(sale.totalAmount, netPaid) }; }); res.json({ items });
+  const items = sales.map(sale => { const netPaid = amounts.get(sale.id) || 0; return { ...sale.toObject(), approvalPending: pending.get(sale.id) || 0, netPaid, balance: Math.max(0, sale.totalAmount - netPaid), paymentStatus: paymentStatus(sale.totalAmount, netPaid) }; }); res.json({ items, total });
+}));
+router.get('/sales/export.xlsx', asyncHandler(async (req, res) => {
+  const saleFilter = own(req);
+  const count = await PaymentSale.countDocuments(saleFilter);
+  if (count > 5000) throw fail('This export exceeds the 5,000-sale limit. Contact admin for a filtered export.', 413);
+  const sales = await PaymentSale.find(saleFilter)
+    .populate('customerId', 'name mobile')
+    .populate('salespersonId', 'name')
+    .sort({ createdAt: -1 });
+  const saleIds = sales.map(sale => sale._id);
+  const payments = await Payment.find({ saleId: { $in: saleIds } })
+    .sort({ createdAt: -1 })
+    .lean();
+  const recorderIds = [...new Set(payments.map(payment => String(payment.recordedBy)).filter(Boolean))];
+  const recorders = await User.find({ _id: { $in: recorderIds } }).select('name').lean();
+  const recorderNames = new Map(recorders.map(user => [String(user._id), user.name]));
+  const paymentTotals = await Payment.aggregate([
+    { $match: { saleId: { $in: saleIds }, status: { $in: ['confirmed', 'refunded'] } } },
+    { $group: { _id: '$saleId', amount: { $sum: { $subtract: ['$amount', { $sum: '$refunds.amount' }] } } } }
+  ]);
+  const paidBySale = new Map(paymentTotals.map(row => [String(row._id), row.amount]));
+  const paymentAmounts = await Payment.aggregate([
+    { $match: { saleId: { $in: saleIds }, status: { $in: ['pending', 'confirmed', 'refunded'] } } },
+    { $group: { _id: '$saleId', amount: { $sum: { $cond: [{ $in: ['$status', ['confirmed', 'refunded']] }, { $subtract: ['$amount', { $sum: '$refunds.amount' }] }, 0] } }, approvalPending: { $sum: { $cond: [{ $and: [{ $eq: ['$status', 'pending'] }, { $ne: ['$method', 'online'] }] }, '$amount', 0] } } } }
+  ]);
+  const totalBySale = new Map(paymentAmounts.map(row => [String(row._id), row]));
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = 'QR Machine Care';
+  const saleSheet = workbook.addWorksheet('Sales', { views: [{ state: 'frozen', ySplit: 1 }] });
+  saleSheet.columns = [
+    { header: 'Sale date', key: 'date', width: 22 },
+    { header: 'Customer', key: 'customer', width: 26 },
+    { header: 'Customer mobile', key: 'mobile', width: 18 },
+    { header: 'Customer type', key: 'customerType', width: 18 },
+    { header: 'Product / description', key: 'product', width: 36 },
+    { header: 'Salesperson', key: 'salesperson', width: 22 },
+    { header: 'Total (INR)', key: 'total', width: 16 },
+    { header: 'Paid (INR)', key: 'paid', width: 16 },
+    { header: 'Balance (INR)', key: 'balance', width: 16 },
+    { header: 'Pending verification (INR)', key: 'pending', width: 24 },
+    { header: 'Payment status', key: 'status', width: 20 }
+  ];
+  for (const sale of sales) {
+    const netPaid = paidBySale.get(String(sale._id)) || 0;
+    const amounts = totalBySale.get(String(sale._id));
+    saleSheet.addRow({
+      date: sale.createdAt,
+      customer: sale.customerId?.name || 'Customer',
+      mobile: sale.customerId?.mobile || '',
+      customerType: sale.customerType || 'crm',
+      product: sale.product,
+      salesperson: sale.salespersonId?.name || '',
+      total: sale.totalAmount / 100,
+      paid: netPaid / 100,
+      balance: Math.max(0, sale.totalAmount - netPaid) / 100,
+      pending: (amounts?.approvalPending || 0) / 100,
+      status: paymentStatus(sale.totalAmount, netPaid)
+    });
+  }
+  const paymentSheet = workbook.addWorksheet('Payments', { views: [{ state: 'frozen', ySplit: 1 }] });
+  paymentSheet.columns = [
+    { header: 'Payment date', key: 'date', width: 22 },
+    { header: 'Customer', key: 'customer', width: 26 },
+    { header: 'Product / sale', key: 'product', width: 34 },
+    { header: 'Salesperson', key: 'salesperson', width: 22 },
+    { header: 'Amount (INR)', key: 'amount', width: 16 },
+    { header: 'Refunded (INR)', key: 'refunded', width: 16 },
+    { header: 'Method', key: 'method', width: 18 },
+    { header: 'Status', key: 'status', width: 18 },
+    { header: 'Reference / UTR', key: 'reference', width: 28 },
+    { header: 'Recorded by', key: 'recordedBy', width: 22 },
+    { header: 'Proof image URL', key: 'proof', width: 48 },
+    { header: 'Refund details', key: 'refundDetails', width: 48 }
+  ];
+  const saleById = new Map(sales.map(sale => [String(sale._id), sale]));
+  for (const payment of payments) {
+    const sale = saleById.get(String(payment.saleId));
+    paymentSheet.addRow({
+      date: payment.createdAt,
+      customer: sale?.customerId?.name || 'Customer',
+      product: sale?.product || '',
+      salesperson: sale?.salespersonId?.name || '',
+      amount: payment.amount / 100,
+      refunded: (payment.refunds || []).reduce((sum, refund) => sum + (refund.amount || 0), 0) / 100,
+      method: payment.method,
+      status: payment.status,
+      reference: payment.reference || '',
+      recordedBy: recorderNames.get(String(payment.recordedBy)) || '',
+      proof: payment.proofUrl || '',
+      refundDetails: (payment.refunds || []).map(refund => `${refund.amount / 100} INR · ${refund.reason || ''}`).join('; ')
+    });
+  }
+  for (const sheet of workbook.worksheets) {
+    sheet.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
+    sheet.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF145C4A' } };
+  }
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', `attachment; filename="sales-ledger-${new Date().toISOString().slice(0, 10)}.xlsx"`);
+  await workbook.xlsx.write(res);
+  res.end();
 }));
 router.get('/sales/:id/payments', asyncHandler(async (req, res) => { const sale = await findSale(req); res.json({ items: await Payment.find({ saleId: sale._id }).sort({ createdAt: -1 }) }); }));
 router.get('/payments/:id/checkout', asyncHandler(async (req, res) => {

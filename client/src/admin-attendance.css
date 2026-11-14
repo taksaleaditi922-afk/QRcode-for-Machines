@@ -1,0 +1,22 @@
+.admin-attendance{max-width:1100px;margin:0 auto;display:grid;gap:16px}
+.admin-attendance>.management-page-heading{align-items:center}
+.admin-attendance .management-page-heading h1{margin:7px 0 5px;font:800 27px Manrope,sans-serif}
+.admin-attendance .management-page-heading p{margin:0;color:#87938c;font-size:11px;line-height:1.6}
+.admin-attendance-summary{display:flex;align-items:center;gap:10px;padding:14px 16px;color:var(--muted);font-size:12px}
+.admin-attendance-summary svg{color:var(--green)}
+.admin-attendance-summary b{color:var(--ink)}
+.admin-attendance-list{display:grid;gap:12px}
+.admin-attendance-record{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:18px}
+.admin-attendance-details{min-width:0}
+.admin-attendance-details h2{margin:5px 0;font-size:16px;overflow-wrap:anywhere}
+.admin-attendance-details p{margin:0;color:var(--muted);font-size:12px}
+.admin-attendance-record>a{display:grid;justify-items:center;gap:6px;flex:0 0 112px;color:var(--green);font-size:11px;font-weight:700;text-decoration:none}
+.admin-attendance-record>a img{width:112px;height:112px;object-fit:cover;border-radius:12px;background:var(--canvas)}
+.admin-attendance-empty{min-height:180px;display:grid;align-content:center;justify-items:center;gap:9px;color:var(--muted);text-align:center}
+.admin-attendance-empty svg{color:var(--green)}
+.admin-attendance-empty b{color:var(--ink)}
+.admin-attendance-empty span{font-size:12px}
+.admin-attendance-pagination{display:flex;align-items:center;justify-content:center;gap:14px}
+.admin-attendance-pagination>span{color:var(--muted);font-size:12px}
+.admin-attendance-pagination button{display:inline-flex;align-items:center;gap:5px}
+@media(max-width:600px){.admin-attendance>.management-page-heading{align-items:flex-start;flex-wrap:wrap}.admin-attendance .management-page-heading h1{font-size:23px}.admin-attendance-record{align-items:flex-start;padding:14px;gap:12px}.admin-attendance-record>a{flex-basis:88px}.admin-attendance-record>a img{width:88px;height:88px}}

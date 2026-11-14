@@ -12,7 +12,7 @@ import { customerChange } from './customer-history.js';
 import { point } from './customer-location.js';
 
 const router = Router();
-const columns = ['name', 'mobile', 'address', 'latitude', 'longitude', 'ownerName', 'managerName', 'managerMobile', 'source', 'grade', 'creditDays', 'creditLimit', 'competitorBrands'];
+const columns = ['name', 'mobile', 'address', 'city', 'state', 'pinCode', 'latitude', 'longitude', 'ownerName', 'managerName', 'managerMobile', 'source', 'grade', 'creditDays', 'creditLimit', 'competitorBrands'];
 const required = ['name', 'mobile', 'address'];
 const rules = customerValidators();
 const fail = message => Object.assign(new Error(message), { status: 422 });
@@ -26,10 +26,10 @@ router.get('/template', asyncHandler(async (req, res) => {
   sheet.columns = columns.map(key => ({ header: key, key, width: key === 'address' ? 48 : key === 'name' ? 30 : 20 }));
   sheet.getRow(1).height = 30;
   sheet.getRow(1).eachCell(cell => { cell.font = { bold: true, color: { argb: 'FFFFFFFF' } }; cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: required.includes(cell.value) ? 'FF145C4A' : 'FF57756A' } }; });
-  for (const name of ['mobile', 'managerMobile']) sheet.getColumn(name).numFmt = '@';
-  sheet.autoFilter = 'A1:M1';
+  for (const name of ['mobile', 'managerMobile', 'pinCode']) sheet.getColumn(name).numFmt = '@';
+  sheet.autoFilter = 'A1:P1';
   const guide = workbook.addWorksheet('Instructions'); guide.columns = [{ width: 26 }, { width: 100 }];
-  guide.addRows([['Customer import', 'Fill the Customers sheet, keeping the headers in row 1 unchanged.'], ['Required columns', 'name (2–150 characters), mobile (10–15 digits), address (5–1000 characters).'], ['Phone numbers', 'Use Text format to preserve leading zeros. +91 and spaces are accepted.'], ['Location', 'latitude and longitude are optional, but must be provided together. GPS coordinates make customers visible in Nearby.'], ['Allowed values', 'source: Visit or Phone (default Visit); grade: A, B or C (default B).'], ['Credit', 'creditDays: 0–365; creditLimit: 0–100000000; defaults are 0.'], ['Import limits', 'CSV or .xlsx only, up to 500 customers and 5 MB. Save legacy .xls files as .xlsx first.'], ['Duplicates', 'Existing phone numbers and repeated numbers in the file are skipped. Existing customers are never overwritten.'], ['Preview', 'Review row errors before importing valid rows. Empty rows are ignored.'], ['Customer type', 'Imported rows become shared customer contacts. Machine registration and QR linking happen separately.']]);
+  guide.addRows([['Customer import', 'Fill the Customers sheet, keeping the headers in row 1 unchanged.'], ['Required columns', 'name (2–150 characters), mobile (10–15 digits), address (5–1000 characters).'], ['Phone numbers', 'Use Text format to preserve leading zeros. +91 and spaces are accepted.'], ['Location', 'city, state and pinCode are optional. latitude and longitude are optional, but must be provided together. GPS coordinates make customers visible in Nearby.'], ['Allowed values', 'source: Visit or Phone (default Visit); grade: A, B or C (default B).'], ['Credit', 'creditDays: 0–365; creditLimit: 0–100000000; defaults are 0.'], ['Import limits', 'CSV or .xlsx only, up to 500 customer rows and 5 MB. Save legacy .xls files as .xlsx first.'], ['Duplicates', 'Existing phone numbers and repeated numbers in the file are skipped. Existing customers are never overwritten.'], ['Preview', 'Review row errors before importing valid rows. Empty rows are ignored.'], ['Customer type', 'Imported rows become shared customer contacts. Machine registration and QR linking happen separately.']]);
   guide.getRow(1).font = { bold: true, color: { argb: 'FF145C4A' } }; guide.eachRow(row => { row.alignment = { wrapText: true, vertical: 'top' }; row.height = 38; });
   res.type('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet').attachment('customer-import-template.xlsx').send(Buffer.from(await workbook.xlsx.writeBuffer()));
 }));

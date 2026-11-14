@@ -9,9 +9,10 @@ import fieldRouter from '../src/field-routes.js';
 import authRouter from '../src/routes.js';
 import installationAssignmentRouter from '../src/installation-assignment-routes.js';
 import { config } from '../src/config.js';
-import { User, Machine, Engineer, Customer, Installation, EngineerNotification } from '../src/models.js';
+import { User, Machine, Engineer, EngineerAttendanceRecord, Customer, Installation, EngineerNotification } from '../src/models.js';
 import { Product, Quotation, SalesOrder, SalesCustomer, SalesRole } from '../src/sales-models.js';
 import { randomUUID } from 'node:crypto';
+import ExcelJS from 'exceljs';
 test('separate sales login, shared directory, audited edits, read-only quotations and admin handoff', { timeout: 120000 }, async () => {
   const mongo = await MongoMemoryReplSet.create({ replSet: { count: 1 } }); let server;
   try {
@@ -37,6 +38,11 @@ test('separate sales login, shared directory, audited edits, read-only quotation
     const c = await call(admin, '/sales/customers', 'POST', { name: 'Phone workshop', mobile: '9000000000', address: 'Test workshop address', source: 'Phone', grade: 'C', creditDays: 30, creditLimit: 1000 }); assert.equal(c.status, 201);
     const registeredMachine = await Machine.create({ machineCode: 'REGISTERED-TEST', status: 'registered' });
     const registered = await Customer.create({ name: 'Existing registered customer', mobile: '9000000002', address: 'Registered workshop road', machine: registeredMachine._id, serialNumber: 'SERIAL-1' });
+    const customerExportResponse = await fetch(`http://127.0.0.1:${server.address().port}/field/customers/export.xlsx`, { headers: { Authorization: `Bearer ${jwt.sign({ id: admin.id, role: 'admin' }, config.jwtSecret)}` } });
+    assert.equal(customerExportResponse.status, 200);
+    const customerWorkbook = new ExcelJS.Workbook(); await customerWorkbook.xlsx.load(Buffer.from(await customerExportResponse.arrayBuffer()));
+    assert.equal(customerWorkbook.getWorksheet('Customers').rowCount, 3);
+    assert.ok(['Existing registered customer', 'Phone workshop'].includes(customerWorkbook.getWorksheet('Customers').getRow(2).getCell(2).value));
     for (const person of [sales, other, engineer, service]) {
       const directory = await call(person, '/field/customers'); assert.equal(directory.status, 200); assert.equal(directory.data.items.length, 2);
       assert.ok(directory.data.items.every(i => !('changeHistory' in i))); assert.ok(directory.data.items.some(i => i.name === 'Existing registered customer'));
@@ -48,7 +54,7 @@ test('separate sales login, shared directory, audited edits, read-only quotation
     assert.equal((await call(other, `/field/customers/crm/${c.data._id}`, 'PATCH', edit)).status, 409);
     assert.equal((await call(sales, `/field/customers/crm/${c.data._id}/history`)).status, 403);
     const history = await call(admin, `/field/customers/crm/${c.data._id}/history`); assert.equal(history.data.items[0].actorName, sales.name); assert.equal(history.data.items[0].changes.name.before, 'Phone workshop'); assert.equal(history.data.items[0].changes.name.after, 'Updated workshop'); assert.ok(history.data.items[0].at);
-    const regEdit = await call(other, `/field/customers/registered/${registered.id}`, 'PATCH', { name: 'Updated registered', mobile: '9000000002', address: 'New registered workshop address', location: { latitude: 18.52, longitude: 73.85 }, version: 0 }); assert.equal(regEdit.status, 200); assert.deepEqual(regEdit.data.geoLocation.coordinates, [73.85, 18.52]); assert.equal(regEdit.data.geocodingStatus, 'located');
+    const regEdit = await call(other, `/field/customers/registered/${registered.id}`, 'PATCH', { name: 'Updated registered', mobile: '9000000002', address: 'New registered workshop address', city: 'Pune', state: 'Maharashtra', pinCode: '411001', location: { latitude: 18.52, longitude: 73.85 }, version: 0 }); assert.equal(regEdit.status, 200); assert.deepEqual(regEdit.data.geoLocation.coordinates, [73.85, 18.52]); assert.equal(regEdit.data.geocodingStatus, 'located'); assert.equal(regEdit.data.city, 'Pune'); assert.equal(regEdit.data.state, 'Maharashtra'); assert.equal(regEdit.data.pinCode, '411001');
     assert.equal((await call(admin, `/field/customers/registered/${registered.id}/history`)).data.items[0].actorName, other.name);
     assert.equal((await call(engineer, '/field/customers')).data.items.find(i => i._id === registered.id).name, 'Updated registered');
     const product = await Product.create({ name: 'Lift', make: 'VR1', model: 'L4', price: 100, stock: 2, tax: 18 });
@@ -243,7 +249,14 @@ test('separate sales login, shared directory, audited edits, read-only quotation
     await Installation.collection.insertMany([engineerDoc, otherEngineer].map(e => ({ machine: new mongoose.Types.ObjectId(), engineer: e._id, customerName: e.name, createdAt: new Date(), serviceReport: { attendancePhoto: { url: '/uploads/test.jpg' }, submittedAt: new Date() }, location: { latitude: 19, longitude: 73 } })));
     assert.equal((await call(null, '/engineer/attendance')).status, 401);
     assert.equal((await call(sales, '/engineer/attendance')).status, 403);
-    const attendance = await call(engineer, '/engineer/attendance'); assert.equal(attendance.status, 200); assert.equal(attendance.data.items.length, 1); assert.equal(attendance.data.items[0].customerName, engineerDoc.name);
+    const attendance = await call(engineer, '/engineer/attendance'); assert.equal(attendance.status, 200); assert.equal(attendance.data.items.length, 0); assert.equal(attendance.data.today, null);
+    const punchOutPhoto = { filename: 'a'.repeat(32) + '.jpg', url: '/uploads/' + 'a'.repeat(32) + '.jpg' };
+    const punchedOut = await call(engineer, '/engineer/attendance/punch-out', 'POST', { punchOutPhoto }); assert.equal(punchedOut.status, 201); assert.equal(punchedOut.data.today.engineerName, engineerDoc.name); assert.equal(punchedOut.data.today.punchOutPhoto.url, punchOutPhoto.url);
+    assert.equal((await call(engineer, '/engineer/attendance/punch-out', 'POST', { punchOutPhoto })).status, 409);
+    assert.equal(await EngineerAttendanceRecord.countDocuments({ engineer: engineerDoc._id }), 1);
+    assert.equal((await call(sales, '/admin/engineer-attendance')).status, 403);
+    const adminAttendance = await call(admin, '/admin/engineer-attendance'); assert.equal(adminAttendance.status, 200); assert.equal(adminAttendance.data.total, 1); assert.equal(adminAttendance.data.items[0].engineerName, engineerDoc.name);
+    assert.equal((await call(null, '/admin/engineer-attendance')).status, 401);
     await Engineer.updateOne({ _id: engineer.id }, { active: false }); assert.equal((await call(engineer, '/field/customers')).status, 403); assert.equal((await call(engineer, '/engineer/attendance')).status, 403);
     await User.updateOne({ _id: sales.id }, { role: 'service' }); assert.equal((await call(sales, '/field/customers')).status, 200); assert.equal((await call(sales, '/field/quotations')).status, 403);
   } finally { if (server) await new Promise(resolve => server.close(resolve)); await mongoose.disconnect(); await mongo.stop(); }

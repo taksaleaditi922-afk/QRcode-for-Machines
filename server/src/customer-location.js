@@ -23,6 +23,61 @@ export async function geocode(address, { key = config.googleMapsKey, fetcher = f
   } catch { return { status: 'unavailable' }; }
 }
 
+const reverseCache = new Map();
+let reverseQueue = Promise.resolve();
+let lastReverseRequestAt = 0;
+const reverseCacheTtl = 24 * 60 * 60 * 1000;
+
+export function reverseGeocode(latitude, longitude, { fetcher = fetch, minIntervalMs = 1000 } = {}) {
+  const lat = Number(latitude); const lng = Number(longitude);
+  if (!Number.isFinite(lat) || Math.abs(lat) > 90 || !Number.isFinite(lng) || Math.abs(lng) > 180) {
+    throw Object.assign(new Error('Provide valid latitude and longitude.'), { status: 422 });
+  }
+  const key = `${lat.toFixed(5)},${lng.toFixed(5)}`;
+  const cached = reverseCache.get(key);
+  if (cached && cached.expiresAt > Date.now()) return Promise.resolve(cached.result);
+  const task = reverseQueue.then(async () => {
+    const queuedCache = reverseCache.get(key);
+    if (queuedCache && queuedCache.expiresAt > Date.now()) return queuedCache.result;
+    const wait = Math.max(0, lastReverseRequestAt + minIntervalMs - Date.now());
+    if (wait) await new Promise(resolve => setTimeout(resolve, wait));
+    lastReverseRequestAt = Date.now();
+    const url = new URL('https://nominatim.openstreetmap.org/reverse');
+    url.searchParams.set('format', 'jsonv2');
+    url.searchParams.set('addressdetails', '1');
+    url.searchParams.set('lat', String(lat));
+    url.searchParams.set('lon', String(lng));
+    let response;
+    try {
+      response = await fetcher(url, {
+        headers: { 'User-Agent': 'QR-Machine-Care/1.0', 'Accept-Language': 'en' },
+        signal: AbortSignal.timeout(8000)
+      });
+    } catch {
+      throw Object.assign(new Error('OpenStreetMap address lookup is temporarily unavailable. Your GPS coordinates were captured; enter the address manually or retry.'), { status: 502 });
+    }
+    if (!response.ok) throw Object.assign(new Error('OpenStreetMap address lookup failed. Your GPS coordinates were captured; enter the address manually or retry.'), { status: 502 });
+    let data;
+    try { data = await response.json(); }
+    catch { throw Object.assign(new Error('OpenStreetMap returned unreadable address data. Your GPS coordinates were captured; enter the address manually or retry.'), { status: 502 }); }
+    if (data.error || !data.address || !data.display_name) {
+      throw Object.assign(new Error('No address details were found for this GPS location. Your coordinates were captured; enter the address manually.'), { status: 404 });
+    }
+    const parts = data.address;
+    const result = {
+      address: data.display_name,
+      city: parts.city || parts.town || parts.village || parts.municipality || parts.city_district || '',
+      state: parts.state || '',
+      pinCode: parts.postcode || ''
+    };
+    reverseCache.set(key, { result, expiresAt: Date.now() + reverseCacheTtl });
+    if (reverseCache.size > 1000) reverseCache.delete(reverseCache.keys().next().value);
+    return result;
+  });
+  reverseQueue = task.then(() => undefined, () => undefined);
+  return task;
+}
+
 // Keep the existing latitude/longitude fields compatible with older clients.
 export function customerLocation(schema) {
   schema.add({

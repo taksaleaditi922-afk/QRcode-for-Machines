@@ -28,7 +28,7 @@ export async function authenticate(req, res, next) {
         if (completed) await Engineer.updateOne({ _id: engineer._id, pendingInstallation: code }, { $unset: { pendingInstallation: 1 } });
         else {
           const path = req.originalUrl.split('?')[0].replace(/^\/api/, '');
-          const allowed = (req.method === 'GET' && path.toLowerCase() === '/machines/lookup/' + code.toLowerCase()) || (req.method === 'POST' && ['/installations', '/uploads', '/uploads/invoice', '/engineer/installation/start'].includes(path));
+          const allowed = (req.method === 'GET' && path.toLowerCase() === '/machines/lookup/' + code.toLowerCase()) || (req.method === 'POST' && ['/installations', '/uploads', '/uploads/invoice', '/engineer/installation/start', '/engineer/attendance/punch-out'].includes(path));
           if (!allowed || (['/installations', '/engineer/installation/start'].includes(path) && req.body.machineCode?.toUpperCase() !== code)) return res.status(423).json({ message: 'Complete the pending installation before opening other sections.', installationRequired: code });
         }
       }
