@@ -15,7 +15,7 @@ test('standalone database safely blocks combined approval and order conversion',
     const admin = await User.create({ name: 'Admin', email: 'approval@test.invalid', passwordHash: 'fixture', role: 'admin' });
     const customer = await SalesCustomer.create({ name: 'Workshop', address: 'Workshop address', mobile: '9000000055' });
     const product = await Product.create({ name: 'Lift', make: 'VR1', model: 'L1', stock: 3, price: 100 });
-    const quote = await Quotation.create({ clientId: 'standalone-test', number: 'TEST-APPROVAL', createdByRole: 'sales', salesperson: admin._id, customer: customer._id, customerSnapshot: customer.toObject(), validUntil: new Date(Date.now() + 86400000), status: 'Accepted', items: [{ product: product.id, quantity: 1 }], totals: { total: 10000 } });
+    const quote = await Quotation.create({ clientId: 'standalone-test', number: 'TEST-APPROVAL', approvalRequired: true, createdByRole: 'sales', salesperson: admin._id, customer: customer._id, customerSnapshot: customer.toObject(), validUntil: new Date(Date.now() + 86400000), status: 'Accepted', items: [{ product: product.id, quantity: 1 }], totals: { total: 10000 } });
     const app = express(); app.use(express.json()); app.use(router); app.use((e, _req, res, _next) => res.status(e.status || 500).json({ message: e.message }));
     server = await new Promise(r => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
     const call = async (path, method = 'GET') => { const r = await fetch(`http://127.0.0.1:${server.address().port}${path}`, { method, headers: { Authorization: 'Bearer ' + jwt.sign({ id: admin.id, role: 'admin' }, config.jwtSecret) } }); return { status: r.status, data: await r.json() }; };

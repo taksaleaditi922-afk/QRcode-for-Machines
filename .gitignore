@@ -7,3 +7,9 @@ coverage/
 
 server/private-receipts/
 .logs/
+
+.tools/
+
+/tmp/
+
+/output/

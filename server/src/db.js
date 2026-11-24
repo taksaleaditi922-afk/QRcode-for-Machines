@@ -1,22 +1,14 @@
 import { seedSales } from './sales-seed.js';
 import mongoose from 'mongoose';
 import { MongoMemoryReplSet } from 'mongodb-memory-server';
-import bcrypt from 'bcryptjs';
+import { ensureSystemAdmin } from './system-admin.js';
 import { config } from './config.js';
 import { Engineer, Machine, User } from './models.js';
 
 let memoryServer;
 
 async function seedMemoryDatabase() {
-  const email = process.env.ADMIN_EMAIL || 'admin@example.com';
-  await User.updateOne({ email }, {
-    $setOnInsert: {
-      name: process.env.ADMIN_NAME || 'System Administrator',
-      email,
-      passwordHash: await bcrypt.hash(process.env.ADMIN_PASSWORD || 'ChangeThisPassword123!', 12),
-      role: 'admin'
-    }
-  }, { upsert: true });
+  await ensureSystemAdmin();
   await Engineer.updateOne({ mobile: '9876543210' }, {
     $setOnInsert: { name: 'Aarav Mehta', mobile: '9876543210', active: true }
   }, { upsert: true });

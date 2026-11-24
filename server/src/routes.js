@@ -1,6 +1,10 @@
+import { companyQrUrl, companyIdentities } from './company-routes.js';
+import { matchesPhone, matchesPhoneHash } from './customer-identity.js';
 import { SalesCustomer, SalesOrder, Quotation } from './sales-models.js';
+import { AttendanceProfile } from './attendance-models.js';
+import { serviceTicketSession, serviceProductSnapshot, ticketProductText, attachTicketCustomers } from './ticket-products.js';
 import { QrCode } from './qr/qr-model.js';
-import { verifiedMachineSession, phoneHash, phoneKey, customerDetails } from './qr/scan-service.js';
+import { verifiedMachineSession, phoneHash, phoneKey, customerDetails, customerPhoneHashValid } from './qr/scan-service.js';
 import { deleteCustomer } from './customer-delete.js';
 import { Router } from 'express';
 import { body, param, query } from 'express-validator';
@@ -22,7 +26,7 @@ import { allowRoles, asyncHandler, authenticate, pageQuery, validate } from './m
 import { createOtpChallenge, notifyBackOffice, notifyEngineerAssignment, sendCustomerConfirmation, verifyOtpChallenge } from './services.js';
 
 const router = Router();
-const publicLink = (machineCode) => `${config.publicUrl}/m/${machineCode}`;
+const publicLink = () => companyQrUrl();
 const tokenFor = (payload, expiresIn = '8h') => jwt.sign(payload, config.jwtSecret, { expiresIn });
 const cleanCode = () => randomBytes(8).toString('hex').toUpperCase();
 const searchRegex = (value) => new RegExp(String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
@@ -103,7 +107,9 @@ const invoiceUpload = multer({
 
 function allowImageUpload(req, res, next) {
   authenticate(req, res, () => {
-    if (!['admin', 'service', 'sales', 'engineer', 'machine-customer'].includes(req.user.role)) return res.status(403).json({ message: 'You do not have permission to upload photos.' });
+    if (!['admin', 'service', 'sales', 'engineer', 'company-customer', 'machine-customer', 'qr-customer'].includes(req.user.role)) return res.status(403).json({ message: 'You do not have permission to upload photos.' });
+    if (req.user.role === 'qr-customer') return serviceTicketSession(req.user).then(() => next()).catch(next);
+    if (req.user.role === 'company-customer') return serviceTicketSession(req.user).then(session => {if(!session.customer) throw Object.assign(new Error('Link a customer before uploading a service photo.'),{status:403});next();}).catch(next);
     if (req.user.role === 'machine-customer') return verifiedMachineSession(req.user).then(() => next()).catch(next);
     next();
   });
@@ -134,7 +140,7 @@ router.post('/uploads/invoice', authenticate, allowRoles('admin', 'service', 'en
 }));
 
 router.post('/auth/login', [body('email').isEmail().normalizeEmail(), body('password').isLength({ min: 1 }), validate], asyncHandler(async (req, res) => {
-  const user = await User.findOne({ email: req.body.email });
+  const user = await User.findOne({ email: req.body.email, deletedAt: null, active: { $ne: false } });
   if (!user || !(await user.comparePassword(req.body.password))) return res.status(401).json({ message: 'Email or password is incorrect.' });
   if (user.role === 'sales') return res.status(403).json({ message: 'Use the salesperson login to access the Sales app.' });
   res.json({ token: tokenFor({ id: user.id, role: user.role, name: user.name }), user: { id: user.id, name: user.name, email: user.email, role: user.role } });
@@ -176,8 +182,8 @@ router.get('/machines/lookup/:machineCode', authenticate, [param('machineCode').
   const customer = await Customer.findOne({ machine: machine._id, deletedAt: null }).select('name mobile address email').lean();
   let linkedCustomer = null;
   if (['admin','service','sales','engineer'].includes(req.user.role)) {
-    const linked = machine.salesCustomer ? await SalesCustomer.findOne({ _id: machine.salesCustomer, deletedAt: null }).select('name mobile address ownerName managerName managerMobile') : machine.registeredCustomer ? await Customer.findOne({ _id: machine.registeredCustomer, deletedAt: null }).select('name mobile address ownerName managerName managerMobile') : null;
-    if (linked) linkedCustomer = { id: linked.id, name: linked.name, mobile: linked.mobile, address: linked.address, ownerName: linked.ownerName, managerName: linked.managerName, managerMobile: linked.managerMobile };
+    const linked = machine.salesCustomer ? await SalesCustomer.findOne({ _id: machine.salesCustomer, deletedAt: null }).select('name mobile address ownerName ownerMobile managerSameAsOwner managerName managerMobile') : machine.registeredCustomer ? await Customer.findOne({ _id: machine.registeredCustomer, deletedAt: null }).select('name mobile address ownerName ownerMobile managerSameAsOwner managerName managerMobile') : null;
+    if (linked) linkedCustomer = { id: linked.id, name: linked.name, mobile: linked.mobile, address: linked.address, ownerName: linked.ownerName, ownerMobile: linked.ownerMobile, managerSameAsOwner: linked.managerSameAsOwner, managerName: linked.managerName, managerMobile: linked.managerMobile };
   }
   delete machine.salesCustomer; delete machine.registeredCustomer;
   res.set('Cache-Control', 'private, no-store'); res.json({ machine, installation, customer, ...(linkedCustomer ? { linkedCustomer } : {}), ...(['admin','service','sales','engineer'].includes(req.user.role) && customer ? { details: await customerDetails('registered', customer._id, true) } : {}) });
@@ -237,6 +243,8 @@ router.delete('/machines/:id', authenticate, allowRoles('admin'), [param('id').i
 }));
 
 router.post('/installations', authenticate, allowRoles('admin', 'service', 'engineer'), [
+  body().custom((_value, { req }) => { if (req.body.managerSameAsOwner === true) { req.body.managerName = req.body.ownerName; req.body.managerMobile = req.body.ownerMobile; } return true; }),
+  body('managerSameAsOwner').optional().custom(value => typeof value === 'boolean').withMessage('Choose whether the manager is the same as the owner.'),
   body('machineCode').isAlphanumeric(),
   body('serialNumber').trim().notEmpty(),
   body('customerName').trim().notEmpty(),
@@ -287,6 +295,7 @@ router.post('/installations', authenticate, allowRoles('admin', 'service', 'engi
     photos: req.body.photos || [],
     serviceReport: {
       reportType: req.body.reportType,
+      managerSameAsOwner: req.body.managerSameAsOwner === true,
       trainingRecipientName: req.body.trainingRecipientName,
       trainingRecipientMobile: req.body.trainingRecipientMobile,
       managerName: req.body.managerName,
@@ -308,6 +317,7 @@ router.post('/installations', authenticate, allowRoles('admin', 'service', 'engi
       submittedAt: new Date()
     }
   });
+  machine.installationDate = installation.installationDate; machine.modelNumber = installation.model;
   machine.status = 'installed'; machine.serialNumber = installation.serialNumber; machine.model = installation.model; machine.productType = installation.productType;
   await machine.save();
   machine.installationStatus = 'Installed';
@@ -365,8 +375,8 @@ router.post('/customers/register', authenticate, allowRoles('machine-enrollment'
   if (machine.status === 'registered') return res.status(409).json({ message: 'This machine is already registered.' });
   const installation = await Installation.findOne({ machine: machine._id });
   if (installation && installation.serialNumber !== req.body.serialNumber) return res.status(422).json({ message: 'Serial number does not match the installation record.' });
-  const crmCustomers = await SalesCustomer.find({ deletedAt: null }).select('_id mobile');
-  const matchingCrmCustomers = crmCustomers.filter(customer => phoneKey(customer.mobile) === phoneKey(req.body.mobile));
+  const crmCustomers = await SalesCustomer.find({ deletedAt: null }).select('_id mobile ownerMobile managerMobile userMobile contacts');
+  const matchingCrmCustomers = crmCustomers.filter(customer => matchesPhone(customer, req.body.mobile));
   const customer = await Customer.create({
     machine: machine._id, name: req.body.name.trim(), mobile: phoneKey(req.body.mobile),
     serialNumber: req.body.serialNumber, model: req.body.model || machine.model, productType: req.body.productType || machine.productType,
@@ -386,19 +396,17 @@ router.get('/customer/account', authenticate, asyncHandler(async (req, res) => {
     const { machine, customer } = await verifiedMachineSession(req.user);
     if (machine.salesCustomer) {
       const owner = await SalesCustomer.findOne({ _id: machine.salesCustomer, deletedAt: null });
-      if (!owner || req.user.phoneHash !== phoneHash(owner.mobile)) throw Object.assign(new Error('Customer verification no longer matches.'), { status: 403 });
+      if (!owner || !matchesPhoneHash(owner, req.user.phoneHash)) throw Object.assign(new Error('Customer verification no longer matches.'), { status: 403 });
       identities = [{ type: 'crm', record: owner }];
     } else identities = [{ type: 'registered', record: customer }];
   } else if (req.user.role === 'qr-customer' && req.user.identityVerified === 'otp') {
     const qr = await QrCode.findOne({ code: req.user.code, status: 'assigned', version: req.user.assignmentVersion, customerId: req.user.customerId, customerType: req.user.customerType });
     const Model = req.user.customerType === 'crm' ? SalesCustomer : Customer;
     const owner = qr && await Model.findOne({ _id: req.user.customerId, deletedAt: null });
-    if (!owner || req.user.phoneHash !== phoneHash(owner.mobile)) throw Object.assign(new Error('Customer verification no longer matches this QR.'), { status: 403 });
+    if (!owner || !await customerPhoneHashValid(owner, req.user.customerType, req.user.phoneHash)) throw Object.assign(new Error('Customer verification no longer matches this QR.'), { status: 403 });
     identities = [{ type: req.user.customerType, record: owner }];
   } else if (req.user.role === 'verified-customer') {
-    const verifiedMobile = phoneKey(req.user.mobile);
-    const [crm, registered] = await Promise.all([SalesCustomer.find({ deletedAt: null }).select('name mobile address purchaseHistory'), Customer.find({ deletedAt: null }).select('name mobile address machine serialNumber model productType purchaseDate')]);
-    identities = [...crm.filter(c => phoneKey(c.mobile) === verifiedMobile).map(record => ({ type: 'crm', record })), ...registered.filter(c => phoneKey(c.mobile) === verifiedMobile).map(record => ({ type: 'registered', record }))];
+    identities = await companyIdentities(phoneHash(req.user.mobile));
   } else throw Object.assign(new Error('Verify your customer identity to view your account.'), { status: 403 });
 
   if (!identities.length) throw Object.assign(new Error('No customer records match this verified phone number.'), { status: 404 });
@@ -425,17 +433,29 @@ router.get('/customer/account', authenticate, asyncHandler(async (req, res) => {
 
 function customerMachine(req, res, next) {
   authenticate(req, res, () => {
-    verifiedMachineSession(req.user).then(({ machine }) => { req.customerMachine = machine.id; next(); }).catch(next);
+    serviceTicketSession(req.user, req.body?.machineId || req.query?.machineId).then(({ machine, customer, customerType, products }) => { req.customerMachine = machine ? String(machine._id) : null; req.verifiedMachine = machine; req.verifiedCustomer = customer; req.serviceCustomerType = customerType; req.serviceProducts = products; next(); }).catch(next);
   });
 }
+router.get('/tickets/products', customerMachine, asyncHandler(async (req, res) => {
+  res.json({ items: req.serviceProducts });
+}));
 router.post('/tickets', customerMachine, [
+  body('affectedMachineIds').optional().isArray({ min: 1, max: 25 }).withMessage('Select between 1 and 25 affected products.'),
+  body('affectedMachineIds.*').isMongoId().withMessage('Choose a valid product.'),
+  body('priority').optional().isIn(['Low', 'Medium', 'High']),
   body('issueCategory').isIn(['Error code', 'Not starting', 'Noise', 'Performance', 'Other']),
   body('description').trim().isLength({ min: 5, max: 3000 }), validate
 ], asyncHandler(async (req, res) => {
   if (String(req.body.machineId) !== String(req.customerMachine)) return res.status(403).json({ message: 'This session cannot create a ticket for another machine.' });
   const machine = await Machine.findById(req.customerMachine);
-  const customer = await Customer.findOne({ machine: machine._id });
+  if (!machine) return res.status(404).json({ message: 'No installed product is linked to this account.' });
+  const customer = req.verifiedCustomer;
   if (!customer) return res.status(404).json({ message: 'Customer registration not found.' });
+  const selectedIds = req.body.affectedMachineIds || [String(machine._id)];
+  if (new Set(selectedIds).size !== selectedIds.length) return res.status(422).json({ message: 'Select each product only once.' });
+  const owned = req.serviceProducts;
+  const products = selectedIds.map(id => owned.find(product => String(product._id) === id));
+  if (products.some(product => !product)) return res.status(403).json({ message: 'Choose products linked to your verified customer account.' });
   const idempotencyKey = req.get('Idempotency-Key');
   if (idempotencyKey) {
     const existingTicket = await Ticket.findOne({ idempotencyKey }).select('machine ticketNumber status createdAt').lean();
@@ -447,7 +467,9 @@ router.post('/tickets', customerMachine, [
   let ticket;
   try {
     ticket = await Ticket.create({
-      machine: machine._id, customer: customer._id, machineType: req.body.machineType || machine.productType,
+      machine: machine._id, ...(req.serviceCustomerType === 'crm' ? { salesCustomer: customer._id } : { customer: customer._id }), machineType: products[0].productType || machine.productType,
+      affectedProducts: products.map(serviceProductSnapshot),
+      requestLocation: req.user.role === 'company-customer' ? req.user.scanLocation : undefined,
       issueCategory: req.body.issueCategory, description: req.body.description, errorCode: req.body.errorCode,
       photos: req.body.photos || [], priority: req.body.priority || 'Medium',
       idempotencyKey: idempotencyKey || undefined,
@@ -470,7 +492,8 @@ router.post('/tickets', customerMachine, [
 }));
 
 router.get('/tickets/mine', customerMachine, asyncHandler(async (req, res) => {
-  const tickets = await Ticket.find({ machine: req.customerMachine }).select('ticketNumber issueCategory description priority status statusHistory createdAt updatedAt').sort({ createdAt: -1 }).lean();
+  const filter = req.user.role === 'qr-customer' ? (req.serviceCustomerType === 'crm' ? { salesCustomer: req.verifiedCustomer._id } : { customer: req.verifiedCustomer._id }) : { $or: [{ machine: req.customerMachine }, { 'affectedProducts.machine': req.customerMachine }] };
+  const tickets = await Ticket.find(filter).select('ticketNumber issueCategory description priority status statusHistory affectedProducts createdAt updatedAt').sort({ createdAt: -1 }).lean();
   res.json({ items: tickets });
 }));
 
@@ -484,10 +507,13 @@ router.get('/engineer/attendance', authenticate, allowRoles('engineer'), asyncHa
 }));
 
 router.post('/engineer/attendance/punch-out', authenticate, allowRoles('engineer'), [
+  body('location.latitude').isFloat({ min: -90, max: 90 }),
+  body('location.longitude').isFloat({ min: -180, max: 180 }),
   body('punchOutPhoto.filename').isString().matches(/^[a-f0-9]{32}\.(jpg|png|webp)$/),
   body('punchOutPhoto.url').isString().matches(/^\/uploads\/[a-f0-9]{32}\.(jpg|png|webp)$/),
   validate
 ], asyncHandler(async (req, res) => {
+  if (await AttendanceProfile.exists({ employee: req.user.id, 'locationRestriction.enabled': true })) return res.status(409).json({ message: 'Use daily attendance to punch out with your assigned location and selfie.' });
   const dateKey = istDateKey(new Date());
   try {
     const record = await EngineerAttendanceRecord.create({
@@ -495,6 +521,7 @@ router.post('/engineer/attendance/punch-out', authenticate, allowRoles('engineer
       engineerName: req.user.name,
       dateKey,
       punchOutAt: new Date(),
+      punchOutLocation: { latitude: Number(req.body.location.latitude), longitude: Number(req.body.location.longitude), name: 'Captured location' },
       punchOutPhoto: req.body.punchOutPhoto
     });
     res.status(201).json({ today: record });
@@ -507,8 +534,8 @@ router.post('/engineer/attendance/punch-out', authenticate, allowRoles('engineer
 router.get('/admin/engineer-attendance', authenticate, allowRoles('admin'), asyncHandler(async (req, res) => {
   const { page, limit, skip } = pageQuery(req);
   const [items, total] = await Promise.all([
-    EngineerAttendanceRecord.find().sort({ punchOutAt: -1 }).skip(skip).limit(limit).lean(),
-    EngineerAttendanceRecord.countDocuments()
+    EngineerAttendanceRecord.find({ employeeRole: { $ne: 'sales' }, 'punchOutPhoto.url': { $exists: true } }).sort({ punchOutAt: -1 }).skip(skip).limit(limit).lean(),
+    EngineerAttendanceRecord.countDocuments({ employeeRole: { $ne: 'sales' }, 'punchOutPhoto.url': { $exists: true } })
   ]);
   res.json({ items, total, page, limit, pages: Math.ceil(total / limit) });
 }));
@@ -520,6 +547,7 @@ router.get('/engineer/tickets', authenticate, allowRoles('engineer'), asyncHandl
     .populate('customer', 'name mobile')
     .sort({ updatedAt: -1 })
     .lean();
+  await attachTicketCustomers(items);
   res.json({ items });
 }));
 
@@ -554,6 +582,7 @@ router.post('/engineer/tickets/:id/report', authenticate, allowRoles('engineer')
   }
   const { reportType, trainingRecipientName, trainingRecipientMobile, managerName, managerMobile, ownerName, ownerMobile, mechanicName, mechanicMobile, state, district, city, pinCode, latitude, longitude, reportText, attendancePhoto } = req.body;
   ticket.serviceReport = {
+    submittedByName: engineer.name, submittedBy: engineer._id,
     reportType,
     trainingRecipientName,
     trainingRecipientMobile,
@@ -619,6 +648,7 @@ router.get('/tickets', authenticate, allowRoles('admin', 'service'), asyncHandle
     Ticket.find(filter).populate('machine', 'machineCode productType model serialNumber').populate('customer', 'name mobile').populate('assignedTo', 'name').populate('assignedEngineer', 'name mobile').sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
     Ticket.countDocuments(filter)
   ]);
+  await attachTicketCustomers(items);
   res.json({ items, page, limit, total });
 }));
 
@@ -630,10 +660,11 @@ router.get('/tickets/:id', authenticate, allowRoles('admin', 'service'), [param(
     .populate('assignedEngineer', 'name mobile')
     .lean();
   if (!ticket) return res.status(404).json({ message: 'Ticket not found.' });
+  await attachTicketCustomers([ticket]);
   const [installation, customer, machineTickets] = await Promise.all([
     Installation.findOne({ machine: ticket.machine._id }).select('engineerName installationDate siteAddress serialNumber model productType commissioningNotes photos checklist serviceReport.engineerRemark serviceReport.invoiceCopy').lean(),
     Customer.findOne({ machine: ticket.machine._id }).select('name mobile email address purchaseDate dealer createdAt').lean(),
-    Ticket.find({ machine: ticket.machine._id }).select('ticketNumber issueCategory priority status createdAt').sort({ createdAt: -1 }).limit(20).lean()
+    Ticket.find({ $or: [{ machine: ticket.machine._id }, { 'affectedProducts.machine': ticket.machine._id }] }).select('ticketNumber issueCategory priority status createdAt').sort({ createdAt: -1 }).limit(20).lean()
   ]);
   res.json({
     ticket,
@@ -751,29 +782,31 @@ router.get('/machines/:id/history', authenticate, allowRoles('admin', 'service')
   const [installation, customer, tickets] = await Promise.all([
     Installation.findOne({ machine: machine._id }).select('engineerName installationDate siteAddress serialNumber model productType commissioningNotes photos checklist serviceReport.engineerRemark serviceReport.invoiceCopy').lean(),
     Customer.findOne({ machine: machine._id }).select('name mobile email address purchaseDate dealer createdAt').lean(),
-    Ticket.find({ machine: machine._id }).select('ticketNumber issueCategory priority status createdAt').sort({ createdAt: -1 }).limit(20).lean()
+    Ticket.find({ $or: [{ machine: machine._id }, { 'affectedProducts.machine': machine._id }] }).select('ticketNumber issueCategory priority status createdAt').sort({ createdAt: -1 }).limit(20).lean()
   ]);
   res.json({ machine, installation, customer, tickets });
 }));
 
 router.get('/users', authenticate, allowRoles('admin'), asyncHandler(async (_req, res) => {
-  const users = await User.find().select('name email role createdAt').sort({ name: 1 }).lean();
+  const users = await User.find({ deletedAt: null, active: { $ne: false } }).select('name email role department systemAdmin createdAt').sort({ name: 1 }).lean();
   res.json({ items: users });
 }));
 router.get('/service-users', authenticate, allowRoles('admin', 'service'), asyncHandler(async (_req, res) => {
-  const users = await User.find({ role: 'service' }).select('name email role').sort({ name: 1 }).lean();
+  const users = await User.find({ role: 'service', deletedAt: null, active: { $ne: false } }).select('name email role').sort({ name: 1 }).lean();
   res.json({ items: users });
 }));
 router.get('/assignment-options', authenticate, allowRoles('admin', 'service'), asyncHandler(async (_req, res) => {
   const [serviceUsers, engineers] = await Promise.all([
-    User.find({ role: 'service' }).select('name email role').sort({ name: 1 }).lean(),
+    User.find({ role: 'service', deletedAt: null, active: { $ne: false } }).select('name email role').sort({ name: 1 }).lean(),
     Engineer.find({ active: true }).select('name mobile').sort({ name: 1 }).lean()
   ]);
   res.json({ serviceUsers, engineers });
 }));
-router.post('/users', authenticate, allowRoles('admin'), [body('name').trim().notEmpty(), body('email').isEmail().normalizeEmail(), body('password').isLength({ min: 12 }), body('role').isIn(['admin', 'service', 'sales']), validate], asyncHandler(async (req, res) => {
-  const user = await User.create({ name: req.body.name, email: req.body.email, passwordHash: await User.hashPassword(req.body.password), role: req.body.role });
-  res.status(201).json({ user: { id: user.id, name: user.name, email: user.email, role: user.role } });
+router.post('/users', authenticate, allowRoles('admin'), [body('name').trim().notEmpty(), body('email').isEmail().normalizeEmail(), body('password').isLength({ min: 12 }), body('role').isIn(['admin', 'service', 'sales', 'it', 'purchase']), validate], asyncHandler(async (req, res) => {
+  const department = { admin: 'Admin', service: 'Service', sales: 'Sales', it: 'IT', purchase: 'Purchase' }[req.body.role];
+  const role = ['it', 'purchase'].includes(req.body.role) ? 'service' : req.body.role;
+  const user = await User.create({ name: req.body.name, email: req.body.email, passwordHash: await User.hashPassword(req.body.password), role, department });
+  res.status(201).json({ user: { id: user.id, name: user.name, email: user.email, role: user.role, department: user.department } });
 }));
 
 router.patch('/users/:id/password', authenticate, allowRoles('admin'), [
@@ -791,7 +824,7 @@ router.patch('/users/:id/password', authenticate, allowRoles('admin'), [
   res.json({ message: 'Password updated successfully.' });
 }));
 router.get('/engineers', authenticate, allowRoles('admin'), asyncHandler(async (_req, res) => {
-  const engineers = await Engineer.find().select('name mobile active passwordHash').sort({ name: 1 }).lean();
+  const engineers = await Engineer.find({ deletedAt: null }).select('name mobile active passwordHash').sort({ name: 1 }).lean();
   res.json({ items: engineers.map(({ passwordHash, ...engineer }) => ({ ...engineer, passwordConfigured: Boolean(passwordHash) })) });
 }));
 router.post('/engineers', authenticate, allowRoles('admin'), [
@@ -897,20 +930,20 @@ router.get('/management-dashboard', authenticate, allowRoles('admin', 'service')
 
 router.get('/dashboard', authenticate, allowRoles('admin', 'service'), asyncHandler(async (_req, res) => {
   const now = new Date();
-  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
   const activityStart = new Date(now.getTime() - 42 * 24 * 60 * 60 * 1000);
   const istParts = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit' }).formatToParts(now);
   const istYear = Number(istParts.find((part) => part.type === 'year').value);
   const istMonth = Number(istParts.find((part) => part.type === 'month').value);
+  const monthStart = new Date(Date.UTC(istYear,istMonth-1,1)-330*60*1000);
   const installationMonthKeys = Array.from({ length: 6 }, (_, index) =>
     new Date(Date.UTC(istYear, istMonth - 6 + index, 1)).toISOString().slice(0, 7)
   );
   const installationStart = new Date(Date.UTC(istYear, istMonth - 6, 1) - 330 * 60 * 1000);
-  const [machines, installed, registered, openTickets, resolvedThisMonth, recentTickets, activity, issueCounts, installationCounts] = await Promise.all([
+  const [machines, installed, registered, openTickets, resolvedThisMonth, recentTickets, activity, issueCounts, installationCounts, unassignedTickets, activeTickets] = await Promise.all([
     Machine.countDocuments(), Machine.countDocuments({ status: 'installed' }), Machine.countDocuments({ status: 'registered' }),
     Ticket.countDocuments({ status: { $in: ['Open', 'Assigned', 'In Progress'] } }),
     Ticket.countDocuments({ status: 'Resolved', updatedAt: { $gte: monthStart } }),
-    Ticket.find().populate('machine', 'machineCode').populate('customer', 'name').sort({ createdAt: -1 }).limit(5).lean(),
+    Ticket.find().populate('machine', 'machineCode productType serialNumber').populate('customer', 'name').sort({ createdAt: -1 }).limit(5).lean(),
     Ticket.aggregate([
       { $match: { createdAt: { $gte: activityStart } } },
       { $group: { _id: { $floor: { $divide: [{ $subtract: ['$createdAt', activityStart] }, 7 * 24 * 60 * 60 * 1000] } }, count: { $sum: 1 } } }
@@ -919,7 +952,9 @@ router.get('/dashboard', authenticate, allowRoles('admin', 'service'), asyncHand
     Installation.aggregate([
       { $match: { installationDate: { $gte: installationStart } } },
       { $group: { _id: { $dateToString: { format: '%Y-%m', date: '$installationDate', timezone: 'Asia/Kolkata' } }, count: { $sum: 1 } } }
-    ])
+    ]),
+    Ticket.countDocuments({ status: { $in:['Open','Assigned','In Progress'] }, assignedEngineer:null, assignedTo:null }),
+    Ticket.find({status:{$in:['Open','Assigned','In Progress']}}).populate('machine','machineCode productType serialNumber').populate('customer','name').sort({createdAt:1}).limit(5).lean()
   ]);
   const weeklyActivity = Array.from({ length: 6 }, (_, index) => {
     const startDate = new Date(activityStart.getTime() + index * 7 * 24 * 60 * 60 * 1000);
@@ -933,7 +968,8 @@ router.get('/dashboard', authenticate, allowRoles('admin', 'service'), asyncHand
     month,
     count: installationCounts.find((item) => item._id === month)?.count || 0
   }));
-  res.json({ stats: { machines, installed, registered, openTickets, resolvedThisMonth }, recentTickets, ticketActivity: weeklyActivity, issueCategories, installationsByMonth });
+  await Promise.all([attachTicketCustomers(recentTickets),attachTicketCustomers(activeTickets)]);
+  res.json({ stats: { machines, installed, registered, openTickets, resolvedThisMonth, unassignedTickets }, recentTickets, activeTickets, ticketActivity: weeklyActivity, issueCategories, installationsByMonth });
 }));
 
 router.get('/export/:type', authenticate, allowRoles('admin', 'service'), asyncHandler(async (req, res) => {
@@ -975,17 +1011,18 @@ router.get('/export/:type', authenticate, allowRoles('admin', 'service'), asyncH
   sheet.views = [{ state: 'frozen', ySplit: 1 }];
   let rows;
   if (type === 'installations') {
-    sheet.columns = [{ header: 'Installed', key: 'date', width: 22 }, { header: 'Machine code', key: 'machine', width: 18 }, { header: 'Serial number', key: 'serial', width: 22 }, { header: 'Customer', key: 'customer', width: 24 }, { header: 'Mobile', key: 'mobile', width: 18 }, { header: 'Engineer', key: 'engineer', width: 22 }, { header: 'Site address', key: 'address', width: 38 }];
+    sheet.columns = [{ header: 'Installed', key: 'date', width: 22 }, { header: 'Machine code', key: 'machine', width: 18 }, { header: 'Serial number', key: 'serial', width: 22 }, { header: 'Customer', key: 'customer', width: 24 }, { header: 'Mobile', key: 'mobile', width: 18 }, { header: 'Engineer', key: 'engineer', width: 22 }, { header: 'Site address', key: 'address', width: 38 }, { header: 'Report', key: 'report', width: 70 }, { header: 'Submitted (IST)', key: 'submitted', width: 24 }, { header: 'Latitude', key: 'latitude', width: 16 }, { header: 'Longitude', key: 'longitude', width: 16 }, { header: 'Selfie', key: 'selfie', width: 55 }];
     rows = await Installation.find(exportFilter).populate('machine', 'machineCode').sort({ createdAt: -1 }).lean();
-    rows.forEach((row) => sheet.addRow({ date: formatIST(row.installationDate), machine: row.machine?.machineCode, serial: row.serialNumber, customer: row.customerName, mobile: row.customerMobile, engineer: row.engineerName, address: row.siteAddress }));
+    rows.forEach((row) => sheet.addRow({ date: formatIST(row.installationDate), machine: row.machine?.machineCode, serial: row.serialNumber, customer: row.customerName, mobile: row.customerMobile, engineer: row.engineerName, address: row.siteAddress, report: row.serviceReport?.reportText, submitted: row.serviceReport?.submittedAt ? formatIST(row.serviceReport.submittedAt) : '', latitude: row.location?.latitude, longitude: row.location?.longitude, selfie: row.serviceReport?.attendancePhoto?.url }));
   } else if (type === 'customers') {
     sheet.columns = [{ header: 'Name', key: 'name', width: 24 }, { header: 'Mobile', key: 'mobile', width: 18 }, { header: 'Email', key: 'email', width: 28 }, { header: 'Machine code', key: 'machine', width: 18 }, { header: 'Serial number', key: 'serial', width: 22 }, { header: 'Registered', key: 'date', width: 22 }];
     rows = await Customer.find(exportFilter).populate('machine', 'machineCode').sort({ createdAt: -1 }).lean();
     rows.forEach((row) => sheet.addRow({ name: row.name, mobile: row.mobile, email: row.email, machine: row.machine?.machineCode, serial: row.serialNumber, date: formatIST(row.createdAt) }));
   } else if (type === 'tickets') {
-    sheet.columns = [{ header: 'Ticket', key: 'ticket', width: 22 }, { header: 'Machine code', key: 'machine', width: 18 }, { header: 'Customer', key: 'customer', width: 24 }, { header: 'Category', key: 'category', width: 20 }, { header: 'Priority', key: 'priority', width: 14 }, { header: 'Status', key: 'status', width: 18 }, { header: 'Created', key: 'date', width: 22 }, { header: 'Description', key: 'description', width: 50 }];
-    rows = await Ticket.find(exportFilter).populate('machine', 'machineCode').populate('customer', 'name').sort({ createdAt: -1 }).lean();
-    rows.forEach((row) => sheet.addRow({ ticket: row.ticketNumber, machine: row.machine?.machineCode, customer: row.customer?.name, category: row.issueCategory, priority: row.priority, status: row.status, date: formatIST(row.createdAt), description: row.description }));
+    sheet.columns = [{ header: 'Reported date', key: 'reportedDate', width: 18 }, { header: 'Reported time (IST)', key: 'reportedTime', width: 20 }, { header: 'Product', key: 'product', width: 24 }, { header: 'Product / serial no.', key: 'serial', width: 26 }, { header: 'Model', key: 'model', width: 24 }, { header: 'Ticket', key: 'ticket', width: 22 }, { header: 'Machine code', key: 'machine', width: 18 }, { header: 'Customer', key: 'customer', width: 24 }, { header: 'Nature of issue', key: 'category', width: 20 }, { header: 'Priority', key: 'priority', width: 14 }, { header: 'Status', key: 'status', width: 18 }, { header: 'Created', key: 'date', width: 22 }, { header: 'Description', key: 'description', width: 50 }];
+    rows = await Ticket.find(exportFilter).populate('machine', 'machineCode productType model serialNumber').populate('customer', 'name').sort({ createdAt: -1 }).lean();
+    await attachTicketCustomers(rows);
+    rows.forEach((row) => sheet.addRow({ reportedDate: new Date(row.createdAt).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' }), reportedTime: new Date(row.createdAt).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: true }), product: ticketProductText(row, 'productName'), serial: ticketProductText(row, 'productNumber'), model: ticketProductText(row, 'model'), ticket: row.ticketNumber, machine: row.machine?.machineCode, customer: row.customer?.name, category: row.issueCategory, priority: row.priority, status: row.status, date: formatIST(row.createdAt), description: row.description }));
   } else if (type === 'machine-master') {
     sheet.columns = [{ header: 'Machine code', key: 'machine', width: 18 }, { header: 'Status', key: 'status', width: 16 }, { header: 'Product', key: 'product', width: 22 }, { header: 'Model', key: 'model', width: 20 }, { header: 'Serial number', key: 'serial', width: 22 }, { header: 'Customer', key: 'customer', width: 24 }, { header: 'Ticket count', key: 'tickets', width: 16 }];
     rows = await Machine.find(exportFilter).sort({ createdAt: -1 }).lean();
@@ -1021,7 +1058,7 @@ router.get('/qr/:machineCode.png', asyncHandler(async (req, res) => {
   const machine = await Machine.findOne({ machineCode: req.params.machineCode.toUpperCase() }).select('qrUrl');
   if (!machine) return res.status(404).json({ message: 'Machine not found.' });
   res.type('png');
-  return QRCode.toFileStream(res, machine.qrUrl, { width: 512, margin: 2, errorCorrectionLevel: 'H' });
+  return QRCode.toFileStream(res, companyQrUrl(), { width: 512, margin: 2, errorCorrectionLevel: 'H' });
 }));
 
 async function getMachineQrSelection(req, res) {
@@ -1048,7 +1085,7 @@ router.get('/machines/qr.zip', authenticate, allowRoles('admin', 'sales'), async
   archive.on('error', next);
   archive.pipe(res);
   for (const machine of machines) {
-    const png = await QRCode.toBuffer(machine.qrUrl, { width: 512, margin: 2, errorCorrectionLevel: 'H' });
+    const png = await QRCode.toBuffer(companyQrUrl(), { width: 512, margin: 2, errorCorrectionLevel: 'H' });
     archive.append(png, { name: `${machine.machineCode}.png` });
   }
   await archive.finalize();
@@ -1092,7 +1129,7 @@ router.get('/machines/qr.pdf', authenticate, allowRoles('admin', 'sales'), async
     const column = indexOnPage % columns;
     const x = margin + column * (cardWidth + gapX);
     const y = margin + headerHeight + row * (cardHeight + gapY);
-    const png = await QRCode.toBuffer(machine.qrUrl, { width: 256, margin: 1, errorCorrectionLevel: 'H' });
+    const png = await QRCode.toBuffer(companyQrUrl(), { width: 256, margin: 1, errorCorrectionLevel: 'H' });
     doc.roundedRect(x, y, cardWidth, cardHeight, 5).lineWidth(0.7).strokeColor('#cbd8cf').stroke();
     doc.image(png, x + (cardWidth - qrSize) / 2, y + 8, { width: qrSize, height: qrSize });
     doc.fillColor('#1d302a').font('Helvetica-Bold').fontSize(9).text(machine.machineCode, x + 4, y + qrSize + 13, { width: cardWidth - 8, align: 'center' });

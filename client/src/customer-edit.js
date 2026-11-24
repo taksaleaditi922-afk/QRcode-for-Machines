@@ -1,5 +1,6 @@
 export function customerEditPayload(customer, role) {
-  const fields = ['name', 'mobile', 'address', 'city', 'state', 'pinCode', 'ownerName', 'managerName', 'managerMobile', ...(customer.recordType === 'registered' ? ['email'] : ['source', 'competitorBrands', ...(role === 'admin' ? ['grade', 'creditDays', 'creditLimit'] : [])])];
+  if (customer.managerSameAsOwner) customer = updateCustomerContact(customer, 'managerSameAsOwner', true);
+  const fields = ['contacts', 'contactPerson', 'userName', 'userMobile', ...(role === 'admin' ? ['openingBalance', 'openingBalanceDate', 'grade'] : []), 'category', 'subCategory', 'gstin', 'shippingAddress', 'email', 'name', 'mobile', 'address', 'city', 'state', 'district', 'pinCode', 'ownerName', 'ownerMobile', 'managerSameAsOwner', 'managerName', 'managerMobile', ...(customer.recordType === 'registered' ? ['email'] : ['source', 'competitorBrands', ...(role === 'admin' ? ['grade', 'creditDays', 'creditLimit'] : [])])];
   const payload = Object.fromEntries(fields.filter(k => customer[k] !== undefined && customer[k] !== null).map(k => [k, typeof customer[k] === 'string' ? customer[k].trim() : customer[k]]));
   if (customer._id) payload.version = customer.version ?? customer.__v;
   const lat = customer.location?.latitude; const lng = customer.location?.longitude;
@@ -9,4 +10,13 @@ export function customerEditPayload(customer, role) {
     payload.location = { latitude: Number(lat), longitude: Number(lng) };
   }
   return payload;
+}
+
+export function updateCustomerContact(customer, key, value) {
+  const updated = { ...customer, [key]: value };
+  if (updated.managerSameAsOwner) {
+    updated.managerName = updated.ownerName || '';
+    updated.managerMobile = updated.ownerMobile || '';
+  }
+  return updated;
 }

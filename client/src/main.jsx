@@ -1,3 +1,4 @@
+import UiTheme from './ui-theme.jsx';
 ﻿import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
@@ -22,7 +23,7 @@ async function startApp() {
       if (controlledByApp && appWorkers.length) { location.reload(); return; }
     } catch { /* Render normally if browser storage is unavailable. */ }
   }
-  createRoot(document.getElementById('root')).render(<React.StrictMode><BrowserRouter><App /></BrowserRouter></React.StrictMode>);
+  createRoot(document.getElementById('root')).render(<React.StrictMode><UiTheme><BrowserRouter><App /></BrowserRouter></UiTheme></React.StrictMode>);
   if (import.meta.env.PROD && 'serviceWorker' in navigator) {
     navigator.serviceWorker.register('/sw.js').catch(() => {});
   }

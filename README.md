@@ -139,6 +139,8 @@ npm run seed
 
 Default development admin credentials:
 
+Opening `/` now redirects to `/login`. Normal API startup ensures one protected **System Administrator** using `ADMIN_EMAIL`, `ADMIN_NAME`, and `ADMIN_PASSWORD`. An existing active administrator at that email is reused without changing its password. Repeated startup does not create duplicate accounts. The designated system administrator cannot be deleted from employee management; existing team accounts remain intact. Production creation requires an explicitly configured password. `ADMIN_PASSWORD` sets the initial password and does not reset later password changes.
+
 - Email: `admin@example.com`
 - Password: `ChangeThisPassword123!`
 

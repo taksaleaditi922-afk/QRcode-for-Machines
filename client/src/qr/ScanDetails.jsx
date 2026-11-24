@@ -1,5 +1,6 @@
 ﻿const money = n => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format((n || 0) / 100);
 import CustomerAccount from '../CustomerAccount.jsx';
+import CustomerServiceRequests from '../CustomerServiceRequests.jsx';
 const date = v => v ? new Date(v).toLocaleDateString('en-IN') : 'Not recorded';
 export default function ScanDetails({ data, customerView = false, token }) {
   const c = data.customer;
@@ -10,10 +11,11 @@ export default function ScanDetails({ data, customerView = false, token }) {
       {!customerView && <dl><div><dt>Owner</dt><dd>{c.ownerName || 'Not recorded'}</dd></div><div><dt>Manager</dt><dd>{c.managerName || 'Not recorded'} {c.managerMobile || ''}</dd></div>{c.grade && <div><dt>Credit</dt><dd>Grade {c.grade} · {c.creditDays} days</dd></div>}</dl>}
     </section>
     <section className="panel qr-management"><h2>Products & installation</h2>
-      {data.products.map(p => <article className="qr-detail-item" key={p._id}><h3>{p.productType || 'Machine'}</h3><p>{p.model} · {p.serialNumber || 'Serial not recorded'}<br />Machine {p.machineCode}</p>
+      {data.products.map(p => <article className="qr-detail-item" key={p._id}><h3>{p.productType || 'Machine'}</h3><p>Product no.: {p.serialNumber || 'Not recorded'}{!customerView && <><br />Model: {p.model || 'Not recorded'}</>}</p>
         {data.installations.filter(i => String(i.machine) === String(p._id)).map(i => <p key={i._id}>Installed {date(i.installationDate)} · {i.engineerName || 'Engineer'}<br />{i.siteAddress}{i.serviceReport?.engineerRemark && <><br />{i.serviceReport.engineerRemark}</>}</p>)}
       </article>)}{!data.products.length && <p>No product installation is recorded yet.</p>}
     </section>
+    {customerView && token && <CustomerServiceRequests token={token} products={data.products} />}
     <section className="panel qr-management"><h2>Service history</h2>
       {data.serviceHistory.map(t => <article className="qr-detail-item" key={t._id}><b>{t.ticketNumber} · {t.status}</b><p>{t.issueCategory} · {date(t.createdAt)}<br />{t.description}</p>{t.resolutionNotes && <p>{t.resolutionNotes}</p>}</article>)}
       {!data.serviceHistory.length && <p>No service requests recorded.</p>}

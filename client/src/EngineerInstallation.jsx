@@ -1,30 +1,9 @@
-import { useEffect, useId, useState } from 'react';
+import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Camera } from 'lucide-react';
-
+import { Alert, Button, Paper, Stack, TextField, Typography } from '@mui/material';
+import { request } from './api.js';
 export default function EngineerInstallation() {
-  const [code, setCode] = useState(''); const [error, setError] = useState(''); const [camera, setCamera] = useState(false);
-  const id = 'installation-camera-' + useId().replace(/:/g, ''); const navigate = useNavigate();
-  function open(value) {
-    try {
-      let clean = value.trim();
-      if (/^https?:\/\//i.test(clean)) {
-        const match = new URL(clean).pathname.match(/^\/(?:m|engineer)\/([a-z\d]+)(?:\/engineer)?\/?$/i);
-        if (!match) throw new Error('Scan the machine QR supplied with the installation order.');
-        clean = match[1];
-      }
-      if (!/^[a-z\d]{1,128}$/i.test(clean)) throw new Error('Enter a valid machine code or installation QR URL.');
-      navigate('/m/' + encodeURIComponent(clean.toUpperCase()) + '/engineer');
-    } catch (e) { setError(e.message); }
-  }
-  useEffect(() => {
-    if (!camera) return; let disposed = false; let scanner;
-    import('html5-qrcode').then(({ Html5QrcodeScanner }) => {
-      if (disposed) return;
-      scanner = new Html5QrcodeScanner(id, { fps: 10, qrbox: { width: 220, height: 220 } }, false);
-      scanner.render(value => open(value), () => {});
-    }).catch(e => setError(e.message));
-    return () => { disposed = true; scanner?.clear().catch(() => {}); };
-  }, [camera, id]);
-  return <section><div className="staff-welcome"><span className="eyebrow">MACHINE SETUP</span><h1>Installation</h1><p>Scan the machine QR from the order handoff or enter its code to open the installation form.</p></div><form className="panel form-stack" onSubmit={e => { e.preventDefault(); open(code); }}><label className="field-label">Machine code or QR URL<input required value={code} onChange={e => { setCode(e.target.value); setError(''); }} placeholder="Enter machine code" autoCapitalize="characters" autoComplete="off" /></label><button type="submit" className="button button-primary">Open installation</button><button type="button" className="button button-outline" onClick={() => setCamera(!camera)}><Camera size={18} />{camera ? 'Close camera' : 'Scan QR with camera'}</button>{camera && <div id={id} className="qr-camera" />}{error && <div className="alert-error" role="alert">{error}</div>}<p className="muted">Camera access requires HTTPS or localhost. Customer details appear after engineer verification.</p></form></section>;
+  const [search,setSearch]=useState(''),[items,setItems]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);const navigate=useNavigate();
+  async function lookup(e){e.preventDefault();setBusy(true);setError('');try{const data=await request('/field/machine-lookup?search='+encodeURIComponent(search.trim()),{headers:{Authorization:'Bearer '+localStorage.getItem('engineer-token')}});setItems(data.items);}catch(e){setError(e.message);}finally{setBusy(false);}}
+  return <Stack spacing={2}><div className="staff-welcome"><span className="eyebrow">MACHINE SETUP</span><h1>Installation</h1><p>Find the customer’s machine after scanning the company QR.</p></div><Paper component="form" onSubmit={lookup} sx={{p:2}}><Stack spacing={2}><TextField label="Customer phone, business name or machine serial number" required value={search} onChange={e=>setSearch(e.target.value)} slotProps={{htmlInput:{minLength:3,maxLength:150}}}/><Button variant="contained" type="submit" disabled={busy}>{busy?'Searching…':'Find machines'}</Button></Stack></Paper>{error&&<Alert severity="error">{error}</Alert>}{items?.map(machine=><Paper key={machine._id} sx={{p:2}}><Typography fontWeight={600}>{machine.productType||'Machine'} · {machine.serialNumber||'Serial pending'}</Typography><Typography variant="body2">{machine.customerName||'Customer details pending'}</Typography><Typography variant="body2" color="text.secondary">{machine.address}</Typography><Button size="small" sx={{mt:1}} variant="outlined" onClick={()=>navigate('/m/'+encodeURIComponent(machine.machineCode)+'/engineer')}>{machine.status==='generated'?'Start installation':'View machine'}</Button></Paper>)}{items?.length===0&&<Alert severity="info">No matching machine found. Ask admin to map the customer and product in the customer directory.</Alert>}</Stack>;
 }

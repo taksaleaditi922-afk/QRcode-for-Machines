@@ -12,7 +12,7 @@ router.use(authenticate, asyncHandler(async(req, res, next) => {
   req.qrUser = { id: person.id, name: person.name, role }; next();
 }));
 const roles = (...allowed) => (req, res, next) => allowed.includes(req.qrUser.role) ? next() : res.status(403).json({ message: 'You do not have permission for this QR action.' });
-router.post('/batches', roles('admin'), asyncHandler(controller.generate));
+router.post('/batches', roles('admin'), (_req, res) => res.status(410).json({ message: 'Use the standard company QR code from /api/company/qr. Individual customer QR generation is retired.' }));
 router.get('/', roles('admin'), asyncHandler(controller.list));
 router.get('/customer', asyncHandler(controller.current));
 router.get('/:code/scan', asyncHandler(controller.scan));

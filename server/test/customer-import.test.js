@@ -31,12 +31,12 @@ test('customer CSV/XLSX templates, preview, import, validation and permissions',
     assert.equal((await fetch(base + '/template', { headers: headers(sales) })).status, 403);
     const template = await fetch(base + '/template', { headers: headers(admin) }); assert.equal(template.status, 200);
     const workbook = new ExcelJS.Workbook(); await workbook.xlsx.load(Buffer.from(await template.arrayBuffer()));
-    const sheet = workbook.getWorksheet('Customers'); assert.equal(sheet.getRow(1).getCell(1).value, 'name'); assert.ok(workbook.getWorksheet('Instructions'));
-    sheet.addRow(['Excel Customer', '9000000020', 'Customer workshop Pune', 'Pune', 'Maharashtra', '411001', 18.52, 73.85]);
+    const sheet = workbook.getWorksheet('Customers'); assert.equal(sheet.getRow(1).values.includes('name'), true); assert.ok(workbook.getWorksheet('Instructions'));
+    sheet.addRow(sheet.getRow(1).values.slice(1).map(k => ({ name: 'Excel Customer', mobile: '9000000020', address: 'Customer workshop Pune', city: 'Pune', state: 'Maharashtra', pinCode: '411001', latitude: 18.52, longitude: 73.85 })[k] ?? ''));
     const xlsx = await workbook.xlsx.writeBuffer();
     assert.equal((await upload(xlsx, 'customers.xlsx')).data.validCount, 1);
     assert.equal(await SalesCustomer.countDocuments(), 0);
-    const csv = 'name,mobile,address,latitude,longitude\r\n"Workshop, Pune",+91 9000000010,"Road 1, Pune",18.52,73.85\r\nDuplicate,9000000010,Pune road,18,73\r\nInvalid,123,Pune road,,\r\nHalf GPS,9000000030,Pune road,18,\r\n';
+    const csv = 'name,mobile,address,latitude,longitude\r\n"Workshop, Pune",+91 9000000010,"Road 1, Pune",18.52,73.85\r\n"Workshop, Pune",9000000010,Pune road,18,73\r\nInvalid,123,Pune road,,\r\nHalf GPS,9000000030,Pune road,18,\r\n';
     const preview = await upload(csv); assert.equal(preview.status, 200); assert.equal(preview.data.validCount, 1); assert.equal(preview.data.skippedCount, 3); assert.equal(await SalesCustomer.countDocuments(), 0);
     assert.equal((await upload(csv, 'customers.csv', false, sales)).status, 403);
     const imported = await upload(csv, 'customers.csv', false); assert.equal(imported.status, 200, imported.data.message); assert.equal(imported.data.importedCount, 1);

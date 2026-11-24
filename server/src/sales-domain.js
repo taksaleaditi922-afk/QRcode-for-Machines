@@ -3,7 +3,7 @@ export function quotationApprovalStatus(quote) {
   if (quote.status === 'Rejected') return 'rejected';
   if (quote.status === 'Expired') return 'expired';
   if (quote.approvedBy) return 'approved';
-  return 'pending';
+  return quote.approvalRequired ? 'pending' : 'not-required';
 }
 export function calculate(items) {
   if (!Array.isArray(items) || !items.length || items.length > 100) throw new Error('Add between 1 and 100 line items.');

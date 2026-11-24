@@ -1,3 +1,4 @@
+import { matchesPhoneHash } from '../customer-identity.js';
 import { createHash } from 'node:crypto';
 import { Customer, Machine, Installation, Ticket } from '../models.js';
 import { SalesCustomer, SalesOrder } from '../sales-models.js';
@@ -5,16 +6,24 @@ import { FinanceAccount } from '../finance-models.js';
 export const scanError = (message, status = 401) => Object.assign(new Error(message), { status });
 export const phoneKey = value => { const digits = String(value || '').replace(/\D/g, ''); return digits.length === 12 && digits.startsWith('91') ? digits.slice(2) : digits; };
 export const phoneHash = value => createHash('sha256').update(phoneKey(value)).digest('hex');
+export async function customerPhoneHashValid(customer, type, hash) {
+  if(type==='registered' && customer.machine) {const machine=await Machine.findById(customer.machine).select('salesCustomer'); if(machine?.salesCustomer){const linked=await SalesCustomer.findOne({_id:machine.salesCustomer,deletedAt:null});return !!linked && matchesPhoneHash(linked,hash);}}
+  return matchesPhoneHash(customer,hash);
+}
 export async function verifiedMachineSession(payload, enrollment = false) {
   if (payload.role !== (enrollment ? 'machine-enrollment' : 'machine-customer') || payload.identityVerified !== 'otp' || !payload.machine) throw scanError('Verify your phone to access this machine.');
   const machine = await Machine.findById(payload.machine); if (!machine) throw scanError('Machine not found.', 404);
+  if (machine.salesCustomer) {
+    const linked = await SalesCustomer.findOne({_id:machine.salesCustomer,deletedAt:null});
+    if(!linked || !matchesPhoneHash(linked,payload.phoneHash)) throw scanError('This contact is no longer linked to the customer.',403);
+  }
   if (enrollment) {
     const installation = await Installation.findOne({ machine: machine._id });
-    if (machine.status !== 'installed' || !installation || payload.phoneHash !== phoneHash(installation.customerMobile)) throw scanError('This verification no longer matches the installation.', 403);
+    if (machine.status !== 'installed' || !installation || (!machine.salesCustomer && payload.phoneHash !== phoneHash(installation.customerMobile))) throw scanError('This verification no longer matches the installation.', 403);
     return { machine, installation };
   }
   const customer = await Customer.findOne({ machine: machine._id, deletedAt: null });
-  if (machine.status !== 'registered' || !customer || payload.customerId !== customer.id || payload.phoneHash !== phoneHash(customer.mobile)) throw scanError('This session does not match the current customer.', 403);
+  if (machine.status !== 'registered' || !customer || payload.customerId !== customer.id || (!machine.salesCustomer && !matchesPhoneHash(customer, payload.phoneHash))) throw scanError('This session does not match the current customer.', 403);
   return { machine, customer };
 }
 export async function customerDetails(type, id, staff = true) {
@@ -24,7 +33,7 @@ export async function customerDetails(type, id, staff = true) {
   const machineIds = machines.map(m => m._id);
   const [installations, history, orders, ledgers] = await Promise.all([
     Installation.find({ machine: { $in: machineIds } }).select('machine installationDate siteAddress serialNumber model productType engineerName serviceReport.engineerRemark').sort({ installationDate: -1 }).lean(),
-    Ticket.find({ machine: { $in: machineIds } }).select(staff ? 'ticketNumber machine issueCategory description status priority resolutionNotes createdAt updatedAt' : 'ticketNumber machine issueCategory description status createdAt updatedAt').sort({ createdAt: -1 }).lean(),
+    Ticket.find({ $or: [{ machine: { $in: machineIds } }, { 'affectedProducts.machine': { $in: machineIds } }] }).select(staff ? 'ticketNumber machine affectedProducts issueCategory description status priority resolutionNotes createdAt updatedAt' : 'ticketNumber machine affectedProducts issueCategory description status createdAt updatedAt').sort({ createdAt: -1 }).lean(),
     SalesOrder.find({ customer: customer._id, ...(type === 'crm' ? { customerType: { $ne: 'registered' } } : { customerType: 'registered' }) }).select('number status total createdAt').lean(),
     staff ? FinanceAccount.find({ 'revenues.customer': customer._id }).select('revenues').lean() : []
   ]);

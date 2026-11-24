@@ -16,7 +16,11 @@ export async function request(path, options = {}) {
     const target = '/m/' + data.installationRequired + '/engineer';
     if (window.location.pathname !== target) window.location.replace(target);
   }
-  if (!response.ok) throw Object.assign(new Error(data.message || 'Something went wrong.'), { status: response.status, errors: data.errors || [] });
+  if (!response.ok) {
+    const connectionError = [502, 503, 504].includes(response.status) || !response.headers.get('content-type')?.includes('application/json');
+    const fallback = connectionError ? 'The server is temporarily unavailable. Please try again shortly.' : 'The request could not be completed. Please try again.';
+    throw Object.assign(new Error(data.message || fallback), { status: response.status, code: data.code, matches: data.matches, errors: data.errors || [] });
+  }
   return data;
 }
 

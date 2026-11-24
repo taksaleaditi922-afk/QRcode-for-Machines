@@ -595,3 +595,9 @@ td b { color: #3d5045; }
   .team-user-password-form { padding-left: 16px; }
 }
 .installation-customer-summary{margin:18px 0;padding:16px;border:1px solid #dbe9e0;border-radius:12px;background:#eff7f2;overflow-wrap:anywhere}.installation-customer-summary h3{font-size:18px;line-height:1.5;margin:10px 0 6px}.installation-customer-summary p{font-size:13px;line-height:1.7;margin:5px 0;color:#4b6d59}
+
+.team-grid.team-grid-unified { grid-template-columns: minmax(0, 1fr); }
+.team-member-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--border, #e3ebe5); }
+.team-member-filters input, .team-member-filters select { min-width: 0; border: 1px solid var(--border, #dfe7e2); border-radius: 7px; padding: 9px 10px; background: var(--panel, #fff); color: var(--ink); font: inherit; font-size: 12px; }
+.team-member-filters input { flex: 1 1 200px; }
+.team-member-filters small { color: var(--muted); font-size: 11px; }

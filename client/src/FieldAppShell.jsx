@@ -11,7 +11,7 @@ export default function FieldAppShell({ role = 'sales', user, active, onLogout, 
   const [online, setOnline] = useState(() => typeof navigator === 'undefined' || navigator.onLine !== false);
   const items = engineer
     ? [{ key: 'jobs', label: 'My jobs', to: '/engineer', Icon: ClipboardList }, { key: 'expenses', label: 'Expense claims', to: '/engineer/expenses', Icon: Receipt }]
-    : [{ key: 'customers', label: 'Customers', to: '/sales', Icon: Users }, { key: 'nearby', label: 'Nearby', to: '/sales/nearby', Icon: MapPin }, { key: 'payments', label: 'Payments', to: '/sales/payments', Icon: Wallet }, { key: 'quotations', label: 'Quotations', to: '/sales/quotations', Icon: FileText }, { key: 'expenses', label: 'Expense claims', to: '/sales/expenses', Icon: Receipt }];
+    : [{ key: 'customers', label: 'Customers', to: '/sales', Icon: Users }, { key: 'nearby', label: 'Nearby', to: '/sales/nearby', Icon: MapPin }, { key:'quotations',label:'Quotations',to:'/sales/quotations',Icon:FileText }, { key: 'payments', label: 'Payments', to: '/sales/payments', Icon: Wallet }, { key: 'expenses', label: 'Expense claims', to: '/sales/expenses', Icon: Receipt }, { key: 'attendance', label: 'Attendance', to: '/sales/attendance', Icon: ClipboardList }];
   useEffect(() => { if (user) localStorage.setItem('vr1-active-role', role); }, [role, user?.id]);
   useEffect(() => {
     document.body.classList.add('staff-app-active');

@@ -16,7 +16,7 @@ test('QR GPS validation rejects missing, impossible, future and stale captures',
   const data = { requestId: randomUUID(), customerType: 'crm', customerId: 'a'.repeat(24), gps: gps() };
   for(const changes of [{gps:undefined},{gps:{...gps(),latitude:91}},{gps:{...gps(),longitude:-181}},{gps:{...gps(),capturedAt:new Date(Date.now()-8*86400000).toISOString()}},{gps:{...gps(),capturedAt:new Date(Date.now()+3600000).toISOString()}}]) assert.throws(()=>parse(linkSchema,{...data,...changes}));
 });
-test('QR batches, linking, replay, concurrency, RBAC and audited admin corrections', { timeout:120000 }, async()=>{
+test('retired QR batches and retained legacy linking, replay, concurrency and RBAC', { timeout:120000 }, async()=>{
  const mongo=await MongoMemoryServer.create();let server;
  try{
   await mongoose.connect(mongo.getUri());await QrCode.init();
@@ -30,11 +30,14 @@ test('QR batches, linking, replay, concurrency, RBAC and audited admin correctio
   server=await new Promise(r=>{const s=app.listen(0,'127.0.0.1',()=>r(s));});
   async function call(user,path,method='GET',body){const response=await fetch(`http://127.0.0.1:${server.address().port}${path}`,{method,headers:{'Content-Type':'application/json',...(user?{Authorization:`Bearer ${jwt.sign({id:user.id,role:user.role},config.jwtSecret)}`}:{})},body:body?JSON.stringify(body):undefined});const data=response.headers.get('content-type')?.includes('application/json')?await response.json():new Uint8Array(await response.arrayBuffer());return{status:response.status,data};}
   assert.equal((await call(null,'/')).status,401);assert.equal((await call(service,'/')).status,403);
-  assert.equal((await call(sales,'/batches','POST',{quantity:3})).status,403);assert.equal((await call(admin,'/batches','POST',{quantity:501})).status,422);
-  const batch=await call(admin,'/batches','POST',{quantity:4});assert.equal(batch.status,201);assert.equal(new Set(batch.data.items.map(i=>i.code)).size,4);
+  assert.equal((await call(sales,'/batches','POST',{quantity:3})).status,403);assert.equal((await call(admin,'/batches','POST',{quantity:501})).status,410);
+  assert.equal((await call(admin,'/batches','POST',{quantity:4})).status,410);
+  assert.equal(await QrCode.countDocuments(),0);
+  const records=await QrCode.create(['A','B','C','D'].map(letter=>({code:'QR-'+letter.repeat(24),batchId:'legacy-fixture',audit:[]})));
+  const batch={data:{items:await Promise.all(records.map(async record=>(await call(admin,'/'+record.code)).data))}};
   const [a,b,c,d]=batch.data.items.map(i=>i.code);
   assert.match(a,/^QR-[A-F0-9]{24}$/);assert.equal(batch.data.items[0].status,'unassigned');assert.equal(batch.data.items[0].customerId,null);
-  const payloadURL=new URL(batch.data.items[0].url);assert.equal(payloadURL.pathname,'/q/'+a);assert.equal(payloadURL.search,'');assert.ok(!batch.data.items[0].url.includes(c1.name));
+  const payloadURL=new URL(batch.data.items[0].url);assert.equal(payloadURL.pathname,'/start');assert.equal(payloadURL.search,'');assert.ok(!batch.data.items[0].url.includes(c1.name));
   assert.equal((await call(null,'/'+a)).status,401);assert.equal((await call(sales,'/'+a)).data.status,'unassigned');assert.equal((await call(sales,'/'+a+'/image')).status,403);assert.equal((await call(admin,'/'+a+'/image')).status,200);
   const body={requestId:randomUUID(),customerType:'crm',customerId:c1.id,gps:gps()};
   assert.equal((await call(sales,'/'+a+'/link','POST',body)).status,403);assert.equal((await call(admin,'/'+a+'/link','POST',body)).status,403);

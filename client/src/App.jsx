@@ -1,5 +1,17 @@
+import { Dialog, DialogTitle, DialogContent, DialogActions, Button as MuiButton } from '@mui/material';
+import CustomerVisitReport from './CustomerVisitReport.jsx';
+import ServiceReports, { ServiceReportDetails } from './ServiceReports.jsx';
+import { BusinessDashboard, ServiceDashboard } from './BusinessDashboard.jsx';
+import Masters from './Masters.jsx';
+import CompanyEntry, { CompanyQr } from './CompanyEntry.jsx';
+import CustomerCategories from './CustomerCategories.jsx';
 import EngineerMenu from './EngineerMenu.jsx';
-import { PaymentRevenue } from './SalesPayments.jsx';
+import { captureLocation } from './location.js';
+import CameraSelfie from './CameraSelfie.jsx';
+import ServiceTicketForm from './ServiceTicketForm.jsx';
+import EmployeeDeleteButton from './EmployeeDeleteButton.jsx';
+import { ticketProductText } from './ticket-products.js';
+import { hasInstallationLocation } from './installation-form.js';
 import CustomerVerification from './qr/CustomerVerification.jsx';
 import ScanDetails from './qr/ScanDetails.jsx';
 import CustomerAccount from './CustomerAccount.jsx';
@@ -9,7 +21,7 @@ import CustomersPage from './CustomersPage.jsx';
 import FieldAppShell from './FieldAppShell.jsx';
 import AdminAttendance from './AdminAttendance.jsx';
 import AdminClaimNotifications from './ClaimNotifications.jsx';
-import FinanceWorkspace, { FinanceSummary } from './FinanceWorkspace.jsx';
+import FinanceWorkspace from './FinanceWorkspace.jsx';
 import FieldPortal, { SalesLogin } from './FieldPortal.jsx';
 import SalesWorkspace from './SalesWorkspace.jsx';
 import { lazy, Suspense, useEffect } from 'react';
@@ -23,6 +35,8 @@ import { brand } from './brand.js';
 import { useCallback, useMemo, useState } from 'react';
 
 const Dashboard = lazy(() => Promise.resolve({ default: AdminApp }));
+const ticketDate = value => value ? new Date(value).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' }) : '?';
+const ticketTime = value => value ? new Date(value).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: true }) : '?';
 const machineCodePattern = /^[a-z\d]+$/i;
 
 function Brand({ light = false }) {
@@ -37,21 +51,23 @@ export default function App() {
     document.querySelector('meta[name="description"]')?.setAttribute('content', `${brand.name} — equipment installation and service support.`);
   }, []);
   return <Suspense fallback={<PageLoader />}><Routes>
-    <Route path="/" element={<Navigate to="/app" replace />} />
+    <Route path="/" element={<Navigate to="/login" replace />} />
+    <Route path="/start" element={<CompanyEntry />} />
     <Route path="/app" element={<CustomerAppHome />} />
     <Route path="/login" element={<Login />} />
     <Route path="/q/:code" element={<QRScanPage />} />
     <Route path="/sales/login" element={<SalesLogin />} />
     <Route path="/sales" element={<FieldPortal />} />
-    <Route path="/sales/quotations" element={<FieldPortal quotations />} />
+    <Route path="/sales/quotations/*" element={<FieldPortal quotations />} />
     <Route path="/sales/payments" element={<FieldPortal payments />} />
     <Route path="/sales/nearby" element={<FieldPortal nearby />} />
     <Route path="/engineer/nearby" element={<Navigate to="/engineer" replace />} />
     <Route path="/sales/expenses" element={<FieldPortal expenses />} />
-    <Route path="/engineer/customers" element={<Navigate to="/engineer" replace />} />
+    <Route path="/engineer/customers" element={<FieldPortal engineer />} />
     <Route path="/engineer/installation" element={<FieldPortal engineer installation />} />
     <Route path="/engineer/assignments" element={<FieldPortal engineer assignments />} />
     <Route path="/engineer/attendance" element={<FieldPortal engineer attendance />} />
+    <Route path="/sales/attendance" element={<FieldPortal attendance />} />
     <Route path="/engineer/expenses" element={<FieldPortal engineer expenses />} />
     <Route path="/m/:machineCode" element={<MachinePage />} />
     <Route path="/m/:machineCode/customer" element={<MachinePage customerPortal />} />
@@ -239,34 +255,17 @@ function EngineerTicketPortal() {
   }
 
   async function getReportLocation(ticket) {
-    if (!navigator.geolocation) {
-      setError('Location access is not available in this browser.');
-      return;
-    }
     setBusy(true); setError(''); setNotice('');
     try {
-      const position = await new Promise((resolve, reject) => navigator.geolocation.getCurrentPosition(resolve, reject, {
-        enableHighAccuracy: true,
-        timeout: 15000,
-        maximumAge: 0
-      }));
-      const location = {
-        latitude: position.coords.latitude,
-        longitude: position.coords.longitude
-      };
-      updateReport(ticket._id, {
-        location,
-        latitude: location.latitude,
-        longitude: location.longitude
-      });
-      setNotice('GPS location captured. Enter the site address below.');
-    } catch (exception) {
-      setError(exception.code === 1
-        ? 'Location permission was denied. Allow location access in your browser and try again.'
-        : exception.code === 2 || exception.code === 3
-          ? 'Your current location could not be determined. Try again where GPS reception is stronger.'
-          : exception.message);
-    } finally { setBusy(false); }
+      const { latitude, longitude } = await captureLocation();
+      updateReport(ticket._id, { location: { latitude, longitude }, latitude, longitude });
+      try {
+        const address = await request('/field/location/reverse?' + new URLSearchParams({ latitude, longitude }), { headers: { Authorization: 'Bearer ' + token } });
+        updateReport(ticket._id, Object.fromEntries(['state', 'district', 'city', 'pinCode'].filter(key => address[key]).map(key => [key, address[key]])));
+        setNotice('GPS and available state, district, city and PIN code filled. Please verify the details.');
+      } catch (e) { setError('GPS captured, but address lookup failed: ' + e.message + ' Enter the address details manually or retry.'); }
+    } catch (e) { setError(e.message); }
+    finally { setBusy(false); }
   }
 
   async function submitServiceReport(event, ticket) {
@@ -333,7 +332,7 @@ function EngineerTicketPortal() {
           <div className="engineer-ticket-meta"><b>{ticket.ticketNumber}</b><StatusPill status={ticket.status} /></div>
           <h3>{ticket.issueCategory}{ticket.priority === 'High' ? ' · High priority' : ''}</h3>
           <p>{ticket.description}</p>
-          <div className="engineer-ticket-machine"><b>{ticket.machine?.machineCode}</b><span>{ticket.machine?.productType || 'Machine'}{ticket.machine?.model ? ` · ${ticket.machine.model}` : ''}</span><span>Customer: {ticket.customer?.name || '—'} · {ticket.customer?.mobile || '—'}</span></div>
+          <div className="engineer-ticket-machine"><b>{ticketProductText(ticket, 'productName')}</b><span>Product no.: {ticketProductText(ticket, 'productNumber')} · Model: {ticketProductText(ticket, 'model')}</span><span>Customer: {ticket.customer?.name || '—'} · {ticket.customer?.mobile || '—'}</span></div>
           {ticket.serviceReport ? <section className="engineer-report-submitted">
             <div className="engineer-report-heading"><FileText size={17} /><b>{ticket.serviceReport.reportType} report submitted</b></div>
             <span>Training given to: {ticket.serviceReport.trainingRecipientName} · {ticket.serviceReport.trainingRecipientMobile}</span>
@@ -431,9 +430,9 @@ function MachinePage({ engineerPortal = false, customerPortal = false }) {
         : <div className="flow-wrap"><div className="flow-heading"><span className="step-counter">CUSTOMER CARE</span><strong>Your machine is getting ready</strong></div><p className="muted">Our installation team will finish setting up this machine before customer registration is available.</p>{brand.supportPhone ? <a className="button button-outline button-full" href={`tel:${brand.supportPhone.replace(/\s/g, '')}`}><CircleHelp size={17} /> Contact support</a> : <p className="muted">For help, contact your machine supplier.</p>}</div>;
   return <PublicShell label={portalLabel}>
 
-    <div className="public-intro"><span className="eyebrow">YOUR EQUIPMENT, CONNECTED</span><h1>Machine care,<br /><em>made simple.</em></h1><p>Machine <b>{item.machineCode}</b>{item.model ? ` · ${item.model}` : ''}</p></div>
+    <div className="public-intro"><span className="eyebrow">YOUR EQUIPMENT, CONNECTED</span><h1>Machine care,<br /><em>made simple.</em></h1><p>{!staff && !engineerPortal ? <>{item.productType || 'Equipment'} · Product no.: <b>{item.serialNumber || 'Not recorded'}</b></> : <>Machine <b>{item.machineCode}</b>{item.model ? ` · ${item.model}` : ''}</>}</p></div>
     <div className="public-card machine-card">
-      <div className="machine-card-head"><span className="machine-icon"><Factory size={20} /></span><span><small>YOUR MACHINE</small><strong>{item.productType || 'Equipment'}{item.model ? ` · ${item.model}` : ''}</strong></span><StatusPill status={item.status} /></div>
+      <div className="machine-card-head"><span className="machine-icon"><Factory size={20} /></span><span><small>YOUR MACHINE</small><strong>{item.productType || 'Equipment'}{(staff || engineerPortal) && item.model ? ` · ${item.model}` : ''}</strong></span><StatusPill status={item.status} /></div>
       {portalContent}
     </div>
     {!engineerPortal && !staff && ownToken && item.status === 'registered' && <div className="public-card machine-card"><CustomerAccount token={ownToken} /></div>}
@@ -470,6 +469,7 @@ function Success({ title, text, reference, action }) {
 }
 
 function EngineerFlow({ machine }) {
+  const [locationNotice, setLocationNotice] = useState('');
   const [linkedCustomer, setLinkedCustomer] = useState(null);
   const [stage, setStage] = useState('verify');
   const [error, setError] = useState('');
@@ -477,9 +477,14 @@ function EngineerFlow({ machine }) {
   const [token, setToken] = useState('');
   const [done, setDone] = useState(null);
   const [photo, setPhoto] = useState(null);
+  const [photoPreview, setPhotoPreview] = useState('');
+  useEffect(() => { if (!photo) { setPhotoPreview(''); return; } const url = URL.createObjectURL(photo); setPhotoPreview(url); return () => URL.revokeObjectURL(url); }, [photo]);
   const [installationPhoto, setInstallationPhoto] = useState(null);
   const [invoiceFile, setInvoiceFile] = useState(null);
-  const form = useForm({ defaultValues: { mobile: '', password: '', serialNumber: machine.serialNumber || '', productType: machine.productType || '', model: machine.model || '', installationDate: new Date().toISOString().slice(0, 10), siteAddress: '', customerName: '', customerMobile: '', engineerRemark: '', commissioningNotes: '', reportType: 'Installation', reportText: '', trainingRecipientName: '', trainingRecipientMobile: '', managerName: '', managerMobile: '', ownerName: '', ownerMobile: '', mechanicName: '', mechanicMobile: '', state: '', district: '', city: '', pinCode: '', latitude: '', longitude: '' } });
+  const form = useForm({ defaultValues: { mobile: '', password: '', serialNumber: machine.serialNumber || '', productType: machine.productType || '', model: machine.model || '', installationDate: new Date().toISOString().slice(0, 10), siteAddress: '', customerName: '', customerMobile: '', engineerRemark: '', commissioningNotes: '', reportType: 'Installation', reportText: '', trainingRecipientName: '', trainingRecipientMobile: '', managerSameAsOwner: false, managerName: '', managerMobile: '', ownerName: '', ownerMobile: '', mechanicName: '', mechanicMobile: '', state: '', district: '', city: '', pinCode: '', latitude: '', longitude: '' } });
+  const managerSameAsOwner = form.watch('managerSameAsOwner');
+  const ownerName = form.watch('ownerName'), ownerMobile = form.watch('ownerMobile');
+  useEffect(() => { if (managerSameAsOwner) { if (form.getValues('managerName') !== ownerName) form.setValue('managerName', ownerName || '', { shouldDirty: true, shouldValidate: true }); if (form.getValues('managerMobile') !== ownerMobile) form.setValue('managerMobile', ownerMobile || '', { shouldDirty: true, shouldValidate: true }); } }, [managerSameAsOwner, ownerName, ownerMobile, form]);
   const progress = stage === 'verify' ? 33 : stage === 'details' ? 66 : 100;
   async function verify(values) {
     setBusy(true); setError('');
@@ -490,13 +495,13 @@ function EngineerFlow({ machine }) {
       await request('/engineer/installation/start', { method: 'POST', headers: { Authorization: 'Bearer ' + data.token }, body: JSON.stringify({ machineCode: machine.machineCode }) });
       const customer = lookup.linkedCustomer;
       setLinkedCustomer(customer || null);
-      form.reset({ ...form.getValues(), password: '', serialNumber: lookup.machine.serialNumber || '', productType: lookup.machine.productType || '', model: lookup.machine.model || '', customerName: customer?.name || '', customerMobile: customer?.mobile || '', siteAddress: customer?.address || '', ownerName: customer?.ownerName || '', managerName: customer?.managerName || '', managerMobile: customer?.managerMobile || '' });
+      form.reset({ ...form.getValues(), password: '', serialNumber: lookup.machine.serialNumber || '', productType: lookup.machine.productType || '', model: lookup.machine.model || '', customerName: customer?.name || '', customerMobile: customer?.mobile || '', siteAddress: customer?.address || '', ownerName: customer?.ownerName || '', ownerMobile: customer?.ownerMobile || '', managerSameAsOwner: Boolean(customer?.managerSameAsOwner), managerName: customer?.managerName || '', managerMobile: customer?.managerMobile || '' });
       setToken(data.token); localStorage.setItem('vr1-active-role', 'engineer'); localStorage.setItem('engineer-token', data.token); localStorage.setItem('engineer-user', JSON.stringify(data.user)); setStage('details');
     }
     catch (exception) { setError(exception.message); } finally { setBusy(false); }
   }
   async function install(values) {
-    if (!installationPhoto || !photo) { setError('Upload both the installation photo and attendance photo before completing the installation.'); return; }
+    if (!installationPhoto || !photo) { setError('Take an attendance selfie and add the installation photo before completing the installation.'); return; }
     setBusy(true); setError('');
     try {
       const [uploadedInstallationPhoto, attendancePhoto, invoiceCopy] = await Promise.all([
@@ -518,25 +523,34 @@ function EngineerFlow({ machine }) {
       setDone(data.reference); localStorage.removeItem(`install:${machine.machineCode}`);
     } catch (exception) { setError(exception.message); } finally { setBusy(false); }
   }
-  async function captureInstallationLocation() {
-    if (!navigator.geolocation) {
-      setError('Location access is unavailable in this browser. Enter the coordinates manually.');
-      return;
+  async function prepareInstallationSubmit(event) {
+    event.preventDefault();
+    if (busy) return;
+    if (!hasInstallationLocation(form.getValues())) {
+      await captureInstallationLocation();
+      if (!hasInstallationLocation(form.getValues())) return;
     }
-    setBusy(true); setError('');
+    await form.handleSubmit(install, () => setError('Complete the required contact and address fields, take an attendance selfie, add the installation photo and write the service report.'))(event);
+  }
+  function captureInstallationSelfie(file) {
+    setPhoto(file);
+    if (file && !hasInstallationLocation(form.getValues())) void captureInstallationLocation();
+  }
+  async function captureInstallationLocation() {
+    setBusy(true); setError(''); setLocationNotice('');
     try {
-      const position = await new Promise((resolve, reject) => navigator.geolocation.getCurrentPosition(resolve, reject, {
-        enableHighAccuracy: true,
-        timeout: 15000,
-        maximumAge: 0
-      }));
-      form.setValue('latitude', position.coords.latitude, { shouldValidate: true });
-      form.setValue('longitude', position.coords.longitude, { shouldValidate: true });
-    } catch (exception) {
-      setError(exception.code === 1
-        ? 'Location permission was denied. Allow location access or enter the coordinates manually.'
-        : 'Could not capture GPS. Enter the coordinates manually.');
-    } finally { setBusy(false); }
+      const { latitude, longitude } = await captureLocation();
+      form.setValue('latitude', latitude, { shouldValidate: true, shouldDirty: true });
+      form.setValue('longitude', longitude, { shouldValidate: true, shouldDirty: true });
+      setLocationNotice('GPS captured. Looking up the address…');
+      try {
+        const address = await request('/field/location/reverse?' + new URLSearchParams({ latitude, longitude }), { headers: { Authorization: 'Bearer ' + token } });
+        for (const key of ['state', 'district', 'city', 'pinCode']) if (address[key]) form.setValue(key, address[key], { shouldValidate: true, shouldDirty: true });
+        if (address.address) form.setValue('siteAddress', address.address, { shouldValidate: true, shouldDirty: true });
+        setLocationNotice('GPS and available address details filled. Please verify before submitting.');
+      } catch (e) { setLocationNotice('GPS coordinates captured.'); setError('Address lookup failed: ' + e.message + ' Enter state, district, city and PIN code manually or retry.'); }
+    } catch (e) { setError(e.message); }
+    finally { setBusy(false); }
   }
   useEffect(() => {
     const key = `install:${machine.machineCode}`;
@@ -553,7 +567,7 @@ function EngineerFlow({ machine }) {
       <label className="field-label">Password<input {...form.register('password', { required: 'Enter your password.' })} type="password" autoComplete="current-password" /></label>
       {error && <div className="alert-error">{error}</div>}
       <button className="button button-primary button-full" disabled={busy}>{busy ? 'Signing in…' : 'Sign in and continue'} <ArrowRight size={16} /></button>
-    </form> : <form className="form-stack compact" onSubmit={form.handleSubmit(install, () => setError('Complete all required contact and address fields, write the service report, add both photos, and capture or enter valid GPS coordinates.'))}>
+    </form> : <form className="form-stack compact" onSubmit={prepareInstallationSubmit}>
       <p className="muted">A few details and your machine will be ready to go.</p>
       <label className="field-label">Report type<select {...form.register('reportType', { required: true })}><option>Installation</option><option>Service</option></select></label>
       <div className="field-grid"><label className="field-label">Serial number<input {...form.register('serialNumber', { required: 'Serial number is required.' })} /></label><label className="field-label">Installation date<input {...form.register('installationDate', { required: true })} type="date" /></label></div>
@@ -562,16 +576,17 @@ function EngineerFlow({ machine }) {
       <div className="field-grid"><label className="field-label">Customer name<input readOnly={Boolean(linkedCustomer)} {...form.register('customerName', { required: 'Customer name is required.' })} /></label><label className="field-label">Customer mobile<input readOnly={Boolean(linkedCustomer)} {...form.register('customerMobile', { required: 'Mobile is required.' })} inputMode="tel" /></label></div>
       <label className="field-label">Engineer's remark for the customer <span className="optional">OPTIONAL</span><textarea {...form.register('engineerRemark', { maxLength: { value: 2000, message: 'Keep the remark under 2000 characters.' } })} rows="3" maxLength="2000" placeholder="Add a note for the customer" /></label>
       <div className="field-grid"><label className="field-label">Training given to — name<input {...form.register('trainingRecipientName', { required: 'Training recipient name is required.' })} /></label><label className="field-label">Training recipient — mobile<input {...form.register('trainingRecipientMobile', { required: 'Training recipient mobile is required.', pattern: { value: /^\+?[0-9\s-]{10,16}$/, message: 'Enter a valid mobile number.' } })} inputMode="tel" /></label></div>
-      <div className="field-grid"><label className="field-label">Manager name<input {...form.register('managerName', { required: true })} /></label><label className="field-label">Manager number<input {...form.register('managerMobile', { required: true, pattern: /^\+?[0-9\s-]{10,16}$/ })} inputMode="tel" /></label></div>
       <div className="field-grid"><label className="field-label">Owner name<input {...form.register('ownerName', { required: true })} /></label><label className="field-label">Owner number<input {...form.register('ownerMobile', { required: true, pattern: /^\+?[0-9\s-]{10,16}$/ })} inputMode="tel" /></label></div>
+      <label className="customer-owner-manager-toggle"><input type="checkbox" {...form.register('managerSameAsOwner')} /> Manager is the same as owner</label>
+      <div className="field-grid"><label className="field-label">Manager name<input readOnly={managerSameAsOwner} {...form.register('managerName', { required: true })} /></label><label className="field-label">Manager number<input readOnly={managerSameAsOwner} {...form.register('managerMobile', { required: true, pattern: /^\+?[0-9\s-]{10,16}$/ })} inputMode="tel" /></label></div>
       <div className="field-grid"><label className="field-label">Mechanic name<input {...form.register('mechanicName', { required: true })} /></label><label className="field-label">Mechanic number<input {...form.register('mechanicMobile', { required: true, pattern: /^\+?[0-9\s-]{10,16}$/ })} inputMode="tel" /></label></div>
-      <div className="engineer-location-control"><button type="button" className="button button-outline button-sm" disabled={busy} onClick={captureInstallationLocation}><MapPin size={15} />{busy ? 'Capturing GPS…' : 'Capture GPS location'}</button><small>Location access may require HTTPS. You can enter coordinates manually.</small></div>
+      <div className="engineer-location-control"><button type="button" className="button button-outline button-sm" disabled={busy} onClick={captureInstallationLocation}><MapPin size={15} />{busy ? 'Capturing GPS…' : 'Capture GPS location'}</button><small>{locationNotice || 'Capture GPS to fill the address, state, district, city and PIN code.'}</small></div>
       <div className="field-grid"><label className="field-label">Latitude<input {...form.register('latitude', { required: 'Capture or enter latitude.', valueAsNumber: true, min: -90, max: 90 })} type="number" step="any" /></label><label className="field-label">Longitude<input {...form.register('longitude', { required: 'Capture or enter longitude.', valueAsNumber: true, min: -180, max: 180 })} type="number" step="any" /></label></div>
       <div className="field-grid"><label className="field-label">State<input {...form.register('state', { required: 'State is required.' })} /></label><label className="field-label">District<input {...form.register('district', { required: 'District is required.' })} /></label></div>
       <div className="field-grid"><label className="field-label">City<input {...form.register('city', { required: 'City is required.' })} /></label><label className="field-label">PIN code<input {...form.register('pinCode', { required: 'PIN code is required.' })} /></label></div>
       <label className="field-label">Commissioning notes <span className="optional">OPTIONAL</span><textarea {...form.register('commissioningNotes')} rows="2" placeholder="Anything the support team should know?" /></label>
       <label className="field-label">Service report <span className="optional">REQUIRED</span><textarea {...form.register('reportText', { required: 'Write the service report.', maxLength: { value: 5000, message: 'Keep the report under 5000 characters.' } })} rows="5" maxLength="5000" placeholder="Write the installation or service report here" /></label>
-      <label id="installation-attendance" className="field-label upload-label"><span><Camera size={17} /> Attendance geo-tag photo <span className="optional">REQUIRED</span></span><input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" required onChange={(event) => setPhoto(event.target.files?.[0] || null)} /> <small>Take a photo at the installation site. The captured coordinates are saved with this report.</small></label>
+      <section id="installation-attendance" className="upload-label"><CameraSelfie required preview={photoPreview} onChange={captureInstallationSelfie} disabled={busy} /><small>Your installation location is captured automatically if coordinates are missing.</small></section>
       <label className="field-label upload-label"><span><Camera size={17} /> Installation photo <span className="optional">REQUIRED</span></span><input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" required onChange={(event) => setInstallationPhoto(event.target.files?.[0] || null)} /> <small>Take a clear photo of the installed machine.</small></label>
       <label className="field-label upload-label"><span><FileText size={17} /> Invoice copy <span className="optional">OPTIONAL · PDF</span></span><input type="file" accept="application/pdf,.pdf" onChange={(event) => setInvoiceFile(event.target.files?.[0] || null)} /> <small>Upload a PDF invoice copy, up to 10 MB.</small></label>
       {error && <div className="alert-error">{error}</div>}<button className="button button-primary button-full sticky-submit" disabled={busy}>{busy ? 'Saving installation…' : 'Complete installation'} <ArrowRight size={17} /></button>
@@ -605,6 +620,7 @@ function RegistrationFlow({ machine, installation, enrollmentToken, onRegistered
 
 function CustomerHome({ machine, customer, installation }) {
   const [mode, setMode] = useState('home');
+  const [submissionKey] = useState(() => crypto.randomUUID());
   const [tickets, setTickets] = useState([]);
   const [error, setError] = useState('');
   const [done, setDone] = useState('');
@@ -617,37 +633,18 @@ function CustomerHome({ machine, customer, installation }) {
   async function submit(values) {
     setBusy(true); setError('');
     try {
-      const key = crypto.randomUUID();
+      const key = submissionKey;
       const data = await request('/tickets', { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Idempotency-Key': key }, body: JSON.stringify({ ...values, machineId: machine._id }) });
       setDone(data.ticket.ticketNumber);
     } catch (exception) { setError(exception.message); } finally { setBusy(false); }
   }
   if (!token) return <div className="flow-wrap"><div className="alert-error">Could not open this machine's customer session. Please scan its QR code again.</div></div>;
   if (done) return <Success title="We're on it" text="Your service request is with our team. Keep your reference handy." reference={done} action={<a className="button button-outline button-full" href={`/track/${done}`}>View service tracker <ArrowRight size={16} /></a>} />;
-  if (mode === 'new-ticket') return <TicketForm onSubmit={submit} busy={busy} error={error} uploadToken={token} onBack={() => setMode('home')} />;
+  if (mode === 'new-ticket') return <ServiceTicketForm machine={machine} onSubmit={submit} busy={busy} error={error} uploadToken={token} onBack={() => setMode('home')} />;
   if (mode === 'tickets') return <div className="flow-wrap"><button className="text-back" onClick={() => setMode('home')}>← Back to machine</button><div className="flow-heading"><span className="step-counter">SERVICE HISTORY</span><strong>Your requests</strong></div>{error && <div className="alert-error">{error}</div>}{tickets.length === 0 ? <div className="empty-state"><ClipboardList size={25} /><b>No service requests yet</b><span>You're all caught up.</span></div> : tickets.map((ticket) => <a key={ticket.ticketNumber} className="mini-ticket" href={`/track/${ticket.ticketNumber}`}><span><b>{ticket.issueCategory}</b><small>{ticket.ticketNumber} · {new Date(ticket.createdAt).toLocaleDateString('en-IN')}</small></span><StatusPill status={ticket.status} /></a>)}</div>;
-  return <div className="flow-wrap"><span className="hello-label">GOOD TO HAVE YOU HERE</span><h2 className="customer-greeting">Hello{customer?.name ? `, ${customer.name.split(' ')[0]}` : ''}<span>!</span></h2><p className="muted">Your machine is registered and connected to our care team.</p><div className="machine-summary"><div className="machine-summary-icon"><Wrench size={19} /></div><span><small>{machine.machineCode}</small><b>{machine.productType || 'Registered machine'}</b><small>{machine.serialNumber ? `S/N ${machine.serialNumber}` : machine.model}</small></span><BadgeCheck size={18} className="green-icon" /></div>{installation?.serviceReport?.engineerRemark && <div className="customer-engineer-remark"><b>Engineer's remark</b><p>{installation.serviceReport.engineerRemark}</p></div>}<button className="button button-primary button-full" onClick={() => setMode('new-ticket')}><Plus size={17} /> Raise a service request</button><button className="button button-soft button-full" onClick={goTickets}><ClipboardList size={17} /> View my service requests <ArrowRight size={16} className="button-end" /></button><div className="support-strip"><CircleHelp size={16} /><span>{brand.supportPhone ? <>Need urgent help? Call <a href={`tel:${brand.supportPhone.replace(/\s/g, '')}`}>{brand.supportPhone}</a></> : 'For urgent help, contact your machine supplier.'}</span></div></div>;
+  return <div className="flow-wrap"><span className="hello-label">GOOD TO HAVE YOU HERE</span><h2 className="customer-greeting">Hello{customer?.name ? `, ${customer.name.split(' ')[0]}` : ''}<span>!</span></h2><p className="muted">Your machine is registered and connected to our care team.</p><div className="machine-summary"><div className="machine-summary-icon"><Wrench size={19} /></div><span><small>Product no.: {machine.serialNumber || 'Not recorded'}</small><b>{machine.productType || 'Registered machine'}</b><small>Model: {machine.model || 'Not recorded'}</small></span><BadgeCheck size={18} className="green-icon" /></div>{installation?.serviceReport?.engineerRemark && <div className="customer-engineer-remark"><b>Engineer's remark</b><p>{installation.serviceReport.engineerRemark}</p></div>}<button className="button button-primary button-full" onClick={() => setMode('new-ticket')}><Plus size={17} /> Raise a service request</button><button className="button button-soft button-full" onClick={goTickets}><ClipboardList size={17} /> View my service requests <ArrowRight size={16} className="button-end" /></button><div className="support-strip"><CircleHelp size={16} /><span>{brand.supportPhone ? <>Need urgent help? Call <a href={`tel:${brand.supportPhone.replace(/\s/g, '')}`}>{brand.supportPhone}</a></> : 'For urgent help, contact your machine supplier.'}</span></div></div>;
 }
 
-function TicketForm({ onSubmit, busy, error, uploadToken, onBack }) {
-  const [photo, setPhoto] = useState(null);
-  const [uploading, setUploading] = useState(false);
-  const [uploadError, setUploadError] = useState('');
-  const form = useForm({ defaultValues: { issueCategory: 'Not starting', description: '', errorCode: '', priority: 'Medium' } });
-  async function submit(values) {
-    setUploading(true); setUploadError('');
-    try { await onSubmit({ ...values, photos: photo ? [await uploadImage(photo, uploadToken)] : [] }); }
-    catch (exception) { setUploadError(exception.message); }
-    finally { setUploading(false); }
-  }
-  return <div className="flow-wrap"><button className="text-back" onClick={onBack}>← Back to machine</button><div className="flow-heading"><span className="step-counter">SERVICE REQUEST</span><strong>How can we help?</strong></div><p className="muted">Tell us what's happening and we'll take it from here.</p><form className="form-stack compact" onSubmit={form.handleSubmit(submit)}>
-    <label className="field-label">What's the issue?<select {...form.register('issueCategory', { required: true })}><option>Error code</option><option>Not starting</option><option>Noise</option><option>Performance</option><option>Other</option></select></label>
-    <label className="field-label">Describe the problem<textarea {...form.register('description', { required: 'Please add a short description.', minLength: { value: 5, message: 'Please add a little more detail.' } })} rows="4" placeholder="When did it start? What have you noticed?" /><small className="field-error">{form.formState.errors.description?.message}</small></label>
-    <div className="field-grid"><label className="field-label">Error code <span className="optional">IF SHOWN</span><input {...form.register('errorCode')} placeholder="e.g. E-104" /></label><label className="field-label">Priority<select {...form.register('priority')}><option>Low</option><option>Medium</option><option>High</option></select></label></div>
-    <label className="field-label upload-label"><span><Smartphone size={17} /> Add a photo <span className="optional">OPTIONAL</span></span><input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onChange={(event) => setPhoto(event.target.files?.[0] || null)} /><small>Photos are resized on your phone before upload.</small></label>
-    {(error || uploadError) && <div className="alert-error">{error || uploadError}</div>}<button className="button button-primary button-full sticky-submit" disabled={busy || uploading}>{busy || uploading ? 'Submitting request…' : 'Submit service request'} <ArrowRight size={17} /></button>
-  </form></div>;
-}
 
 function TicketTracker() {
   const { ticketNumber } = useParams();
@@ -662,14 +659,14 @@ function TicketTracker() {
   const ticket = tickets.find((item) => item.ticketNumber === ticketNumber);
   const steps = ['Open', 'Assigned', 'In Progress', 'Resolved'];
   const active = ticket ? Math.max(0, steps.indexOf(ticket.status)) : 0;
-  return <PublicShell label="SERVICE TRACKER"><div className="public-card tracker-card"><span className="eyebrow">YOUR SERVICE REQUEST</span><h2>We're on it.</h2><p className="muted">Ticket <b>{ticketNumber}</b></p>{error && <div className="alert-error">{error}</div>}{ticket && <><div className="timeline">{steps.map((step, index) => <div className={`timeline-step ${index <= active ? 'complete' : ''} ${step === ticket.status ? 'current' : ''}`} key={step}><span className="timeline-dot">{index < active ? <Check size={13} /> : index + 1}</span><span><b>{step}</b><small>{ticket.statusHistory?.find((item) => item.status === step)?.at ? new Date(ticket.statusHistory.find((item) => item.status === step).at).toLocaleString('en-IN') : index === 0 ? new Date(ticket.createdAt).toLocaleString('en-IN') : 'We’ll update this as your request progresses'}</small></span></div>)}</div><div className="tracker-issue"><small>ISSUE REPORTED</small><b>{ticket.issueCategory}</b><p>{ticket.description}</p></div></>}</div></PublicShell>;
+  return <PublicShell label="SERVICE TRACKER"><div className="public-card tracker-card"><span className="eyebrow">YOUR SERVICE REQUEST</span><h2>We're on it.</h2><p className="muted">Ticket <b>{ticketNumber}</b></p>{error && <div className="alert-error">{error}</div>}{ticket && <><div className="timeline">{steps.map((step, index) => <div className={`timeline-step ${index <= active ? 'complete' : ''} ${step === ticket.status ? 'current' : ''}`} key={step}><span className="timeline-dot">{index < active ? <Check size={13} /> : index + 1}</span><span><b>{step}</b><small>{ticket.statusHistory?.find((item) => item.status === step)?.at ? new Date(ticket.statusHistory.find((item) => item.status === step).at).toLocaleString('en-IN') : index === 0 ? new Date(ticket.createdAt).toLocaleString('en-IN') : 'We’ll update this as your request progresses'}</small></span></div>)}</div><div className="tracker-issue"><small>ISSUE REPORTED</small><b>{ticket.issueCategory}</b><p>{ticketProductText(ticket, 'productName')} · Product no.: {ticketProductText(ticket, 'productNumber')} · Model: {ticketProductText(ticket, 'model')}</p><p>{ticket.description}</p></div></>}</div></PublicShell>;
 }
 
 const navGroups = [
-  { label: 'MAIN DASHBOARD', links: [{ to: '/admin', title: 'Main dashboard', icon: Gauge, end: true }, { to: '/admin/customers', title: 'Customers', icon: Users }, { to: '/admin/sales', title: 'Sales', icon: FileSpreadsheet }, { to: '/admin/service', title: 'Service', icon: LifeBuoy }, { to: '/admin/installation', title: 'Installation', icon: Wrench }, { to: '/admin/expenses', title: 'Expense approvals', icon: FileText }] },
-  { label: 'SERVICE MANAGEMENT', serviceOnly: true, links: [{ to: '/admin/service/tickets', title: 'Service tickets', icon: LifeBuoy }, { to: '/admin/service/machines', title: 'Machines', icon: Factory }] },
-  { label: 'SERVICE TOOLS', serviceOnly: true, adminOnly: true, links: [{ to: '/admin/service/qr-codes', title: 'QR generator', icon: QrCode }] },
-  { label: 'MANAGEMENT', adminOnly: true, links: [{ to: '/admin/attendance', title: 'Engineer attendance', icon: Camera }, { to: '/admin/service/team', title: 'Team members', icon: ShieldCheck }] }
+  { label: 'MAIN DASHBOARD', links: [{ to: '/admin', title: 'Main dashboard', icon: Gauge, end: true }, { to: '/admin/customers', title: 'Customers', icon: Users }, { to: '/admin/masters', title: 'Masters', icon: ClipboardList }, { to: '/admin/sales', title: 'Sales', icon: FileSpreadsheet }, { to: '/admin/service', title: 'Service', icon: LifeBuoy }, { to: '/admin/installation', title: 'Installation', icon: Wrench }, { to: '/admin/expenses', title: 'Expense approvals', icon: FileText }] },
+  { label: 'SERVICE MANAGEMENT', serviceOnly: true, links: [{ to: '/admin/service/visits', title: 'Customer visits', icon: MapPin }, { to: '/admin/service/reports', title: 'Service reports / MIS', icon: FileSpreadsheet }, { to: '/admin/service/tickets', title: 'Service tickets', icon: LifeBuoy }, { to: '/admin/service/machines', title: 'Machines', icon: Factory }] },
+  { label: 'SERVICE TOOLS', serviceOnly: true, adminOnly: true, links: [{ to: '/admin/service/qr-codes', title: 'Company QR', icon: QrCode }] },
+  { label: 'MANAGEMENT', adminOnly: true, links: [{ to: '/admin/attendance', title: 'Employees attendance', icon: Camera }, { to: '/admin/service/team', title: 'Team members', icon: ShieldCheck }] }
 ];
 
 function AdminApp() {
@@ -690,23 +687,27 @@ function AdminApp() {
   return <div className="admin-layout">
     {mobileNav && <button aria-label="Close navigation" className="nav-scrim" onClick={() => setMobileNav(false)} />}
     <aside className={`sidebar ${mobileNav ? 'sidebar-open' : ''}`}><div className="sidebar-brand"><Brand /></div><div className="workspace-select"><span className="workspace-avatar">{brand.name[0]}</span><span><b>{brand.name}</b><small>Service operations</small></span><ChevronDown size={15} /></div>
-      <nav>{navGroups.map((group) => group.serviceOnly && !inService || group.adminOnly && user.role !== 'admin' ? null : <div className="nav-group" key={group.label}><span className="nav-label">{group.label}</span>{group.links.filter(({ to }) => (user.role !== 'sales' || to === '/admin/sales') && (user.role === 'admin' || to !== '/admin/expenses')).map(({ to, title, icon: Icon, end }) => <NavLink key={to} to={to} end={end} onClick={() => setMobileNav(false)} className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}><Icon size={17} strokeWidth={1.8} /><span>{title}</span></NavLink>)}</div>)}</nav>
+      <nav>{navGroups.map((group) => group.serviceOnly && !inService || group.adminOnly && user.role !== 'admin' ? null : <div className="nav-group" key={group.label}><span className="nav-label">{group.label}</span>{group.links.filter(({ to }) => (user.role !== 'sales' || to === '/admin/sales') && (user.role === 'admin' || !['/admin/expenses', '/admin/masters'].includes(to))).map(({ to, title, icon: Icon, end }) => <NavLink key={to} to={to} end={end} onClick={() => setMobileNav(false)} className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}><Icon size={17} strokeWidth={1.8} /><span>{title}</span></NavLink>)}</div>)}</nav>
       <div className="sidebar-bottom"><div className="help-card"><span className="help-icon"><CircleHelp size={16} /></span><b>Need a hand?</b><small>We’re happy to help.</small>{brand.supportEmail && <a href={`mailto:${brand.supportEmail}`}>Contact support <ArrowRight size={13} /></a>}</div><button className="profile-button" onClick={logout}><span className="profile-avatar">{user.name?.[0] || 'A'}</span><span><b>{user.name}</b><small>{user.role} account</small></span><LogOut size={16} /></button></div>
     </aside>
     <div className="admin-main"><header className="topbar"><div className="topbar-left"><button className="icon-button nav-toggle" onClick={() => setMobileNav(true)} aria-label="Open navigation"><Menu size={20} /></button><span className="breadcrumb">Workspace <span>/</span> <b><CurrentSection /></b></span></div><div className="topbar-actions"><span className="topbar-date">{new Date().toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}</span><button className="icon-button theme-toggle" aria-label="Toggle dark mode" onClick={() => setDark(!dark)}><Moon size={18} /></button>{user.role === 'admin' && <AdminClaimNotifications token={localStorage.getItem('nexus-token')} />}<span className="topbar-divider" /><button className="top-profile" onClick={logout}><span className="profile-avatar small">{user.name?.[0] || 'A'}</span><ChevronDown size={14} /></button></div></header>
       <div className="admin-content"><Routes>
         <Route index element={user.role === 'sales' ? <Navigate to="/admin/sales" replace /> : <MainDashboard user={user} />} />
         <Route path="sales/*" element={user.role === 'admin' ? <SalesWorkspace user={user} /> : <Navigate to="/admin/service" replace />} />
+        <Route path="masters/*" element={user.role === 'admin' ? <Masters /> : <Navigate to="/admin" replace />} />
+        <Route path="categories" element={<Navigate to="/admin/masters/customer-categories" replace />} />
         <Route path="installation" element={<InstallationModule />} />
         <Route path="expenses" element={user.role === 'admin' ? <FinanceWorkspace token={localStorage.getItem('nexus-token')} admin /> : <Navigate to="/admin/service" replace />} />
         <Route path="attendance" element={user.role === 'admin' ? <AdminAttendance /> : <Navigate to="/admin/service" replace />} />
         <Route path="service" element={<Overview user={user} />} />
+        <Route path="service/visits" element={<CustomerVisitReport />} />
+        <Route path="service/reports" element={<ServiceReports />} />
         <Route path="service/tickets" element={<DataPage type="tickets" title="Service tickets" description="Review, assign and track customer requests." canDelete={user.role === 'admin'} />} />
         <Route path="service/machines" element={<DataPage type="machines" title="Machines" description="Every machine in your connected fleet." canDelete={user.role === 'admin'} />} />
         <Route path="installation/records" element={<DataPage type="installations" title="Installation records" description="Field installation records from your team." />} />
         <Route path="service/installations" element={<Navigate to="/admin/installation/records" replace />} />
         <Route path="service/customers" element={<Navigate to="/admin/customers" replace />} />
-        <Route path="service/qr-codes" element={user.role === 'admin' ? <QRGenerator /> : <Navigate to="/admin/service" replace />} />
+        <Route path="service/qr-codes" element={user.role === 'admin' ? <CompanyQr /> : <Navigate to="/admin/service" replace />} />
         <Route path="service/team" element={user.role === 'admin' ? <TeamPage /> : <Navigate to="/admin/service" replace />} />
         <Route path="tickets" element={<Navigate to="/admin/service/tickets" replace />} />
         <Route path="machines" element={<Navigate to="/admin/service/machines" replace />} />
@@ -817,18 +818,9 @@ function DashboardTrendChart({ items }) {
 }
 
 function MainDashboard({ user }) {
-  const greeting = new Date().getHours() < 12 ? 'Good morning' : new Date().getHours() < 18 ? 'Good afternoon' : 'Good evening';
-  return <div className="management-dashboard">
-    <DashboardPageHeading eyebrow="ORGANIZATION OVERVIEW" title={`${greeting}, ${user.name?.split(' ')[0] || 'there'}`} description="Choose a module to continue." />
-    {user.role === 'admin' && <><PaymentRevenue token={localStorage.getItem('nexus-token')} admin compact /><FinanceSummary token={localStorage.getItem('nexus-token')} admin compact /></>}
-    <div className="module-card-grid">
-      <Link to="/admin/customers" className="management-module-card sales-module"><div className="module-card-top"><span className="module-card-icon"><Users size={19} /></span><ArrowUpRight size={17} /></div><span className="eyebrow">CUSTOMER MASTER</span><h2>Customers</h2><p>Sales contacts, registered customers and customer edit history.</p><span className="module-card-foot">Open Customers</span></Link>
-      <Link to="/admin/sales" className="management-module-card sales-module"><div className="module-card-top"><span className="module-card-icon"><FileSpreadsheet size={19} /></span><ArrowUpRight size={17} /></div><span className="eyebrow">SALES</span><h2>Sales overview</h2><p>View sales reports and performance.</p><span className="module-card-foot">Open Sales</span></Link>
-      <Link to="/admin/service" className="management-module-card service-module"><div className="module-card-top"><span className="module-card-icon"><LifeBuoy size={19} /></span><ArrowUpRight size={17} /></div><span className="eyebrow">SERVICE</span><h2>Service management</h2><p>Tickets, machines and team tools.</p><span className="module-card-foot">Open complete Service Management</span></Link>
-      <Link to="/admin/installation" className="management-module-card installation-module"><div className="module-card-top"><span className="module-card-icon"><Wrench size={19} /></span><ArrowUpRight size={17} /></div><span className="eyebrow">INSTALLATION</span><h2>Installation overview</h2><p>View completed and pending installations.</p><span className="module-card-foot">Open Installation</span></Link>
-      {user.role === 'admin' && <Link to="/admin/expenses" className="management-module-card installation-module"><div className="module-card-top"><span className="module-card-icon"><FileText size={19} /></span><ArrowUpRight size={17} /></div><span className="eyebrow">EXPENSES & ADVANCES</span><h2>Field expenses</h2><p>Approve claims, review bills and settle staff advances.</p><span className="module-card-foot">Open Expenses & advances</span></Link>}
-    </div>
-  </div>;
+  const [preset,setPreset]=useState('month');
+  const [range,setRange]=useState(()=>dashboardRange('month'));
+  return <BusinessDashboard user={user} range={range} filter={<DateRangeFilter preset={preset} from={range.from} to={range.to} onPresetChange={setPreset} onRangeChange={setRange}/>}/>;
 }
 
 function InstallationModule() {
@@ -854,45 +846,7 @@ function InstallationModule() {
   </div>;
 }
 
-function Overview({ user }) {
-  const [data, setData] = useState(null);
-  const [error, setError] = useState('');
-  useEffect(() => { request('/dashboard').then(setData).catch((exception) => setError(exception.message)); }, []);
-  const stats = [
-    { label: 'Total machines', key: 'machines', icon: Factory, tint: 'mint', delta: 'Across your fleet', trend: 'up' },
-    { label: 'Installed', key: 'installed', icon: Wrench, tint: 'blue', delta: 'Ready to register', trend: 'up' },
-    { label: 'Registered', key: 'registered', icon: BadgeCheck, tint: 'purple', delta: 'Customer connected', trend: 'up' },
-    { label: 'Open tickets', key: 'openTickets', icon: LifeBuoy, tint: 'amber', delta: 'Need attention', trend: 'down' },
-    { label: 'Resolved this month', key: 'resolvedThisMonth', icon: Check, tint: 'green', delta: 'Customer requests', trend: 'up' }
-  ];
-  const activity = data?.ticketActivity || [];
-  const issueCategories = data?.issueCategories || [];
-  const installationsByMonth = data?.installationsByMonth || [];
-  const maxActivity = Math.max(1, ...activity.map((week) => week.count));
-  const maxCategoryCount = Math.max(1, ...issueCategories.map((item) => item.count));
-  const maxMonthlyInstallations = Math.max(1, ...installationsByMonth.map((item) => item.count));
-  const ticketTotal = activity.reduce((total, week) => total + week.count, 0);
-  const registeredRatio = data ? (data.stats.registered / Math.max(1, data.stats.machines)) * 100 : 0;
-  const installedRatio = data ? (data.stats.installed / Math.max(1, data.stats.machines)) * 100 : 0;
-  const today = new Date().toLocaleDateString('en-IN', { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' }).toUpperCase();
-  return <div className="overview-page"><div className="page-heading"><div><span className="eyebrow">{today}</span><h1>Good morning, {user.name?.split(' ')[0] || 'there'} <span className="greeting-spark">✳</span></h1><p>Here’s what’s happening across your service operations.</p></div><div className="service-heading-actions"><Link className="button button-outline" to="/admin"><ArrowRight size={15} /> Main dashboard</Link><a className="button button-primary" href="/admin/service/qr-codes"><Plus size={17} /> Generate QR codes</a></div></div>
-    {error && <div className="alert-error">{error}</div>}
-    <div className="metric-grid">{stats.map(({ label, key, icon: Icon, tint, delta, trend }) => <article className="metric-card" key={key}><div className="metric-top"><span>{label}</span><span className={`metric-icon ${tint}`}><Icon size={18} /></span></div><strong className="metric-number">{data ? data.stats[key].toLocaleString() : <span className="skeleton" />}</strong><div className="metric-foot"><span className={`trend ${trend}`}><ArrowUpRight size={13} /> {delta}</span><span>current total</span></div></article>)}</div>
-    <div className="dashboard-grid"><section className="panel chart-panel"><div className="panel-heading"><div><span className="eyebrow">SERVICE ACTIVITY</span><h2>Ticket volume</h2></div><span className="select-compact">Last 6 weeks</span></div><div className="chart-summary"><strong>{ticketTotal}</strong><small>tickets in the last six weeks</small></div><div className="chart-area"><div className="chart-y"><span>{maxActivity}</span><span>{Math.ceil(maxActivity * .75)}</span><span>{Math.ceil(maxActivity * .5)}</span><span>{Math.ceil(maxActivity * .25)}</span><span>0</span></div><div className="bar-chart">{activity.map((week, index) => <div className={`bar-wrap ${index === activity.length - 1 ? 'highlight' : ''}`} key={week.startDate}><i style={{ height: `${Math.max(3, (week.count / maxActivity) * 100)}%` }} title={`${week.count} tickets`} /></div>)}</div></div><div className="chart-x">{activity.map((week) => <span key={week.startDate}>{new Date(week.startDate).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}</span>)}</div></section>
-      <section className="panel health-panel"><div className="panel-heading"><div><span className="eyebrow">YOUR FLEET</span><h2>Machine health</h2></div><button className="icon-button" aria-label="Machine details"><ArrowUpRight size={16} /></button></div><div className="health-visual"><div className="health-donut" style={{ background: `conic-gradient(#57956d 0 ${registeredRatio}%, #dfb65b ${registeredRatio}% ${registeredRatio + installedRatio}%, #e7eee9 ${registeredRatio + installedRatio}% 100%)` }}><div><strong>{data ? Math.round(registeredRatio) : '—'}<small>%</small></strong><span>REGISTERED</span></div></div></div><div className="health-legend"><span><i className="dot-green" />Registered <b>{data?.stats.registered ?? '—'}</b></span><span><i className="dot-gray" />Awaiting install <b>{data ? Math.max(0, data.stats.machines - data.stats.registered - data.stats.installed) : '—'}</b></span><span><i className="dot-gold" />Installed <b>{data?.stats.installed ?? '—'}</b></span></div><a className="panel-link" href="/admin/service/machines">View all machines <ArrowRight size={14} /></a></section>
-    </div>
-    <div className="dashboard-insights">
-      <section className="panel insight-chart-panel"><div className="panel-heading"><div><span className="eyebrow">SERVICE BREAKDOWN</span><h2>Tickets by issue category</h2></div></div><div className="category-chart">{issueCategories.map((item) => <div className="category-row" key={item.category}><span>{item.category}</span><div className="category-track"><i style={{ width: `${(item.count / maxCategoryCount) * 100}%` }} /></div><b>{item.count}</b></div>)}</div></section>
-      <section className="panel insight-chart-panel"><div className="panel-heading"><div><span className="eyebrow">INSTALLATION TREND</span><h2>Installations per month</h2></div><span className="select-compact">Last 6 months</span></div><div className="monthly-chart">{installationsByMonth.map((item) => <div className="monthly-column" key={item.month}><b>{item.count}</b><i style={{ height: `${item.count ? Math.max(6, (item.count / maxMonthlyInstallations) * 100) : 0}%` }} title={`${item.count} installations`} /><span>{new Date(`${item.month}-01T12:00:00+05:30`).toLocaleDateString('en-IN', { month: 'short', timeZone: 'Asia/Kolkata' })}</span></div>)}</div></section>
-    </div>
-    <section className="panel recent-panel"><div className="panel-heading"><div><span className="eyebrow">LATEST ACTIVITY</span><h2>Recent service tickets</h2></div><a href="/admin/service/tickets" className="panel-link">All tickets <ArrowRight size={14} /></a></div><TicketTable tickets={data?.recentTickets || []} loading={!data && !error} /></section>
-    <div className="overview-bottom"><div className="response-card"><span className="response-icon"><Activity size={18} /></span><span><b>You're making a difference.</b><small>Your support team resolved <strong>{data?.stats.resolvedThisMonth ?? '—'} service requests</strong> this month.</small></span><ArrowUpRight size={19} /></div><div className="insight-card"><span className="insight-icon"><FileSpreadsheet size={17} /></span><span><b>Ready for your monthly review?</b><small>Download your latest service data.</small></span><ExportButton type="tickets" compact /></div></div>
-  </div>;
-}
-
-function TicketTable({ tickets = [], loading = false }) {
-  return <div className="table-scroll"><table><thead><tr><th>TICKET</th><th>CUSTOMER</th><th>MACHINE</th><th>ISSUE</th><th>PRIORITY</th><th>STATUS</th><th>REPORTED</th></tr></thead><tbody>{loading ? Array.from({ length: 4 }, (_, index) => <tr key={index}><td colSpan="7"><span className="skeleton skeleton-row" /></td></tr>) : tickets.length ? tickets.map((ticket) => <tr key={ticket._id}><td><b className="ticket-id">{ticket.ticketNumber}</b></td><td><span className="customer-cell"><i>{ticket.customer?.name?.[0] || 'C'}</i><b>{ticket.customer?.name || 'Customer'}</b></span></td><td>{ticket.machine?.machineCode}</td><td>{ticket.issueCategory}</td><td><span className={`priority priority-${ticket.priority?.toLowerCase()}`}><i />{ticket.priority}</span></td><td><StatusPill status={ticket.status} /></td><td>{new Date(ticket.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}</td></tr>) : <tr><td colSpan="7"><div className="empty-state table-empty"><ClipboardList size={23} /><b>No service tickets yet</b><span>Customer requests will show up here.</span></div></td></tr>}</tbody></table></div>;
-}
+function Overview({ user }) { return <ServiceDashboard user={user}/>; }
 
 function ExportButton({ type, search = '', status = '', compact = false }) {
   const [busy, setBusy] = useState(false);
@@ -917,7 +871,10 @@ function ExportButton({ type, search = '', status = '', compact = false }) {
 
 function DataPage({ type, title, description, canDelete = false }) {
   const [data, setData] = useState({ items: [], total: 0, page: 1 });
-  const [search, setSearch] = useState('');
+  const pageLocation = useLocation();
+  const requestedSearch = new URLSearchParams(pageLocation.search).get('search') || '';
+  const [search, setSearch] = useState(requestedSearch);
+  useEffect(()=>{setSearch(requestedSearch);setPage(1);},[requestedSearch]);
   const [status, setStatus] = useState('');
   const [page, setPage] = useState(1);
   const [busy, setBusy] = useState(true);
@@ -927,6 +884,7 @@ function DataPage({ type, title, description, canDelete = false }) {
   const [whatsappNotification, setWhatsappNotification] = useState(null);
   const [selected, setSelected] = useState(null);
   const [ticketDetail, setTicketDetail] = useState(null);
+  const [installationReport, setInstallationReport] = useState(null);
   const [ticketBusy, setTicketBusy] = useState(false);
   const [ticketError, setTicketError] = useState('');
   const [assignmentOptions, setAssignmentOptions] = useState({ serviceUsers: [], engineers: [] });
@@ -945,12 +903,12 @@ function DataPage({ type, title, description, canDelete = false }) {
     if (type === 'tickets') request('/assignment-options').then(setAssignmentOptions).catch((exception) => setError(exception.message));
   }, [type]);
   const exportType = type === 'machines' ? 'machine-master' : type;
-  const columns = type === 'tickets' ? ['Ticket', 'Customer', 'Machine', 'Issue', 'Priority', 'Status', 'Assigned to', 'Reported'] : type === 'machines' ? ['Machine code', 'Product', 'Model', 'Serial number', 'Status', 'Created'] : type === 'customers' ? ['Customer', 'Mobile', 'Email', 'Machine', 'Registered'] : type === 'installations' ? ['Machine', 'Serial number', 'Customer', 'Engineer', 'Installation date', 'Invoice copy', "Engineer's remark"] : ['Machine', 'Serial number', 'Customer', 'Engineer', 'Installation date'];
+  const columns = type === 'tickets' ? ['Ticket', 'Customer', 'Date', 'Time (IST)', 'Product', 'Product / serial no.', 'Model', 'Machine QR no.', 'Nature of issue', 'Priority', 'Status', 'Assigned to'] : type === 'machines' ? ['Machine code', 'Product', 'Model', 'Serial number', 'Status', 'Created'] : type === 'customers' ? ['Customer', 'Mobile', 'Email', 'Machine', 'Registered'] : type === 'installations' ? ['Machine', 'Serial number', 'Customer', 'Engineer', 'Installation date', 'Invoice copy', "Engineer's remark", 'Report'] : ['Machine', 'Serial number', 'Customer', 'Engineer', 'Installation date'];
   function rowCells(row) {
-    if (type === 'tickets') return [<b className="ticket-id">{row.ticketNumber}</b>, row.customer?.name, row.machine?.machineCode, row.issueCategory, <span className={`priority priority-${row.priority?.toLowerCase()}`}><i />{row.priority}</span>, <StatusPill status={row.status} />, row.assignedEngineer?.name || row.assignedTo?.name || 'Unassigned', new Date(row.createdAt).toLocaleDateString('en-IN')];
+    if (type === 'tickets') return [<b className="ticket-id">{row.ticketNumber}</b>, row.customer?.name, ticketDate(row.createdAt), ticketTime(row.createdAt), ticketProductText(row, 'productName'), ticketProductText(row, 'productNumber'), ticketProductText(row, 'model'), row.machine?.machineCode, <span>{row.issueCategory}<small style={{ display: 'block', maxWidth: 240, whiteSpace: 'normal', marginTop: 5 }}>{row.description}</small></span>, <span className={`priority priority-${row.priority?.toLowerCase()}`}><i />{row.priority}</span>, <StatusPill status={row.status} />, row.assignedEngineer?.name || row.assignedTo?.name || 'Unassigned'];
     if (type === 'machines') return [<b>{row.machineCode}</b>, row.productType || '—', row.model || '—', row.serialNumber || '—', <StatusPill status={row.status} />, new Date(row.createdAt).toLocaleDateString('en-IN')];
     if (type === 'customers') return [<b>{row.name}</b>, row.mobile, row.email || '—', row.machine?.machineCode, new Date(row.createdAt).toLocaleDateString('en-IN')];
-    if (type === 'installations') return [row.machine?.machineCode, row.serialNumber, row.customerName, row.engineerName || '—', new Date(row.installationDate).toLocaleDateString('en-IN'), row.serviceReport?.invoiceCopy?.url ? <a href={row.serviceReport.invoiceCopy.url} target="_blank" rel="noreferrer">View PDF</a> : '—', row.serviceReport?.engineerRemark || '—'];
+    if (type === 'installations') return [row.machine?.machineCode, row.serialNumber, row.customerName, row.engineerName || '—', new Date(row.installationDate).toLocaleDateString('en-IN'), row.serviceReport?.invoiceCopy?.url ? <a href={row.serviceReport.invoiceCopy.url} target="_blank" rel="noreferrer">View PDF</a> : '—', row.serviceReport?.engineerRemark || '—', row.serviceReport ? <button type="button" className="button button-outline button-sm" onClick={()=>setInstallationReport(row)}>View report</button> : 'Not recorded'];
     return [row.machine?.machineCode, row.serialNumber, row.customerName, row.engineerName || '—', new Date(row.installationDate).toLocaleDateString('en-IN')];
   }
   async function openTicket(row) {
@@ -1021,11 +979,13 @@ function DataPage({ type, title, description, canDelete = false }) {
       <div className="table-scroll"><table><thead><tr>{columns.map((column) => <th key={column}>{column}</th>)}{type === 'tickets' && <th />}{hasDeleteActions && <th>ACTIONS</th>}</tr></thead><tbody>{busy ? Array.from({ length: 5 }, (_, i) => <tr key={i}><td colSpan={columns.length + Number(type === 'tickets') + Number(hasDeleteActions)}><span className="skeleton skeleton-row" /></td></tr>) : data.items.length ? data.items.map((row) => <tr key={row._id} className={type === 'tickets' ? 'clickable-row' : ''} onClick={() => type === 'tickets' && openTicket(row)}>{rowCells(row).map((cell, i) => <td key={i}>{cell}</td>)}{type === 'tickets' && <td><ArrowUpRight size={15} className="table-action-icon" /></td>}{hasDeleteActions && <td><button type="button" className="button button-sm button-danger" disabled={Boolean(deletingId)} onClick={(event) => { event.stopPropagation(); deleteRecord(row); }} aria-label={`Delete ${type === 'tickets' ? row.ticketNumber : type === 'machines' ? row.machineCode : row.name}`}><Trash2 size={14} /> {deletingId === row._id ? 'Deleting…' : 'Delete'}</button></td>}</tr>) : <tr><td colSpan={columns.length + Number(type === 'tickets') + Number(hasDeleteActions)}><div className="empty-state table-empty"><ClipboardList size={23} /><b>Nothing to show just yet</b><span>Try adjusting your filters or search.</span></div></td></tr>}</tbody></table></div>
       <div className="pagination"><span>Showing {data.total ? (page - 1) * 10 + 1 : 0}–{Math.min(page * 10, data.total)} of {data.total}</span><div><button className="button button-outline button-sm" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</button><span className="page-number">{page}</span><button className="button button-outline button-sm" disabled={page * 10 >= data.total} onClick={() => setPage(page + 1)}>Next</button></div></div>
     </section>{toast && <div className="toast"><Check size={16} /><span>{toast}</span>{whatsappNotification && <a className="toast-action" href={whatsappNotification.url} target="_blank" rel="noreferrer">Send to {whatsappNotification.engineerName} on WhatsApp</a>}</div>}
+    <Dialog open={!!installationReport} onClose={()=>setInstallationReport(null)} fullWidth maxWidth="sm"><DialogTitle>Installation report</DialogTitle><DialogContent><b>{installationReport?.customerName}</b><p>{installationReport?.engineerName} | {installationReport?.serialNumber}</p><ServiceReportDetails report={installationReport?.serviceReport}/></DialogContent><DialogActions><MuiButton onClick={()=>setInstallationReport(null)}>Close</MuiButton></DialogActions></Dialog>
     {selected && <div className="ticket-detail" onClick={() => { setSelected(null); setTicketDetail(null); }}><section className="ticket-detail-card" onClick={(event) => event.stopPropagation()}><div className="ticket-detail-head"><div><span className="eyebrow">TICKET DETAILS</span><h2>{selected.ticketNumber}</h2></div><button className="icon-button" onClick={() => { setSelected(null); setTicketDetail(null); }} aria-label="Close"><X size={19} /></button></div>
       {ticketError && <div className="alert-error">{ticketError}</div>}
       {ticketBusy && <PageLoader />}
       {ticketDetail && <>
-        <div className="ticket-detail-summary"><span><small>CUSTOMER</small><b>{ticketDetail.ticket.customer?.name}</b><small>{ticketDetail.ticket.customer?.mobile}</small></span><span><small>MACHINE</small><b>{ticketDetail.machineHistory.machine.machineCode}</b><small>{ticketDetail.machineHistory.machine.productType} · {ticketDetail.machineHistory.machine.model || '—'}</small></span><span><small>ISSUE</small><b>{ticketDetail.ticket.issueCategory}</b><small>{ticketDetail.ticket.priority} priority</small></span></div>
+        <div className="ticket-detail-summary"><span><small>CUSTOMER</small><b>{ticketDetail.ticket.customer?.name}</b><small>{ticketDetail.ticket.customer?.mobile}</small></span><span><small>MACHINE</small><b>{ticketDetail.machineHistory.machine.machineCode}</b><small>{ticketDetail.machineHistory.machine.productType} · {ticketDetail.machineHistory.machine.model || '—'}</small></span><span><small>PRODUCT / SERIAL NO.</small><b>{ticketProductText(ticketDetail.ticket, 'productNumber')}</b><small>Model: {ticketProductText(ticketDetail.ticket, 'model')}</small></span><span><small>REPORTED (IST)</small><b>{ticketDate(ticketDetail.ticket.createdAt)}</b><small>{ticketTime(ticketDetail.ticket.createdAt)}</small></span><span><small>NATURE OF ISSUE</small><b>{ticketDetail.ticket.issueCategory}</b><small>{ticketDetail.ticket.priority} priority</small></span></div>
+        <ServiceReportDetails report={ticketDetail.ticket.serviceReport} />
         <div className="ticket-description"><span className="eyebrow">CUSTOMER DESCRIPTION</span><p>{ticketDetail.ticket.description}</p>{ticketDetail.ticket.errorCode && <small>Error code: {ticketDetail.ticket.errorCode}</small>}</div>
         {ticketDetail.ticket.photos?.length > 0 && <div className="ticket-photos">{ticketDetail.ticket.photos.map((photo) => <a href={photo.url} target="_blank" rel="noreferrer" key={photo.url}><img src={photo.url} alt="Customer-submitted issue" loading="lazy" /></a>)}</div>}
         <div className="detail-edit-grid"><label className="field-label">Status<select value={ticketDetail.ticket.status} onChange={(event) => setTicketDetail({ ...ticketDetail, ticket: { ...ticketDetail.ticket, status: event.target.value } })}>{['Open', 'Assigned', 'In Progress', 'Resolved', 'Closed'].map((value) => <option key={value}>{value}</option>)}</select></label><label className="field-label">Assign to<select value={assignment} onChange={(event) => setAssignment(event.target.value)}><option value="">Unassigned</option><optgroup label="Field engineers">{assignmentOptions.engineers.map((person) => <option value={`engineer:${person._id}`} key={`engineer-${person._id}`}>{person.name} · {person.mobile}</option>)}</optgroup><optgroup label="Service team">{assignmentOptions.serviceUsers.map((person) => <option value={`service:${person._id}`} key={`service-${person._id}`}>{person.name}</option>)}</optgroup></select></label></div>
@@ -1066,21 +1026,19 @@ function TeamPage() {
   const [team, setTeam] = useState([]);
   const [engineers, setEngineers] = useState([]);
   const [error, setError] = useState('');
-  const [form, setForm] = useState({ name: '', email: '', password: '', role: 'service' });
-  const [engineerForm, setEngineerForm] = useState({ name: '', mobile: '', password: '' });
-  const [engineerPasswords, setEngineerPasswords] = useState({});
+  const [form, setForm] = useState({ name: '', email: '', mobile: '', password: '', role: 'service' });
+  const [departmentFilter, setDepartmentFilter] = useState('all');
+  const [teamSearch, setTeamSearch] = useState('');
   const [toast, setToast] = useState('');
   const refresh = useCallback(() => Promise.all([request('/users').then((data) => setTeam(data.items)), request('/engineers').then((data) => setEngineers(data.items))]).catch((exception) => setError(exception.message)), []);
   useEffect(() => { refresh(); }, [refresh]);
   async function addUser(event) {
     event.preventDefault(); setError('');
-    try { await request('/users', { method: 'POST', body: JSON.stringify(form) }); setForm({ name: '', email: '', password: '', role: 'service' }); setToast('Team member added.'); refresh(); setTimeout(() => setToast(''), 2500); }
-    catch (exception) { setError(exception.message); }
-  }
-  async function addEngineer(event) {
-    event.preventDefault(); setError('');
-    try { await request('/engineers', { method: 'POST', body: JSON.stringify(engineerForm) }); setEngineerForm({ name: '', mobile: '', password: '' }); setToast('Engineer added. Share their mobile number and password with them securely.'); refresh(); setTimeout(() => setToast(''), 5000); }
-    catch (exception) { setError(exception.message); }
+    try {
+      const engineer = form.role === 'engineer';
+      await request(engineer ? '/engineers' : '/users', { method: 'POST', body: JSON.stringify(engineer ? { name: form.name, mobile: form.mobile, password: form.password } : { name: form.name, email: form.email, password: form.password, role: form.role }) });
+      setForm({ name: '', email: '', mobile: '', password: '', role: form.role }); setToast('Team member added.'); refresh(); setTimeout(() => setToast(''), 2500);
+    } catch (exception) { setError(exception.message); }
   }
   function toggleUserPassword(id) {
     setPasswordUser(current => current === id ? '' : id);
@@ -1089,66 +1047,43 @@ function TeamPage() {
   async function updateUserPassword(event, person) {
     event.preventDefault(); setPasswordError('');
     if (newUserPassword !== confirmUserPassword) { setPasswordError('The passwords do not match.'); return; }
-    if (new TextEncoder().encode(newUserPassword).length > 72) { setPasswordError('Use a password of at most 72 UTF-8 bytes.'); return; }
+    if (person.role !== 'engineer' && new TextEncoder().encode(newUserPassword).length > 72) { setPasswordError('Use a password of at most 72 UTF-8 bytes.'); return; }
     setPasswordBusy(true);
     try {
-      await request(`/users/${person._id}/password`, { method: 'PATCH', body: JSON.stringify({ password: newUserPassword }) });
+      await request(`/${person.role === 'engineer' ? 'engineers' : 'users'}/${person._id}/password`, { method: 'PATCH', body: JSON.stringify({ password: newUserPassword }) });
       setPasswordUser(''); setNewUserPassword(''); setConfirmUserPassword('');
       setToast(`Password updated for ${person.name}. Use the new password at the next sign-in.`);
       setTimeout(() => setToast(''), 5000);
     } catch (exception) { setPasswordError(exception.message); }
     finally { setPasswordBusy(false); }
   }
-  async function updateEngineerPassword(event, engineerId) {
-    event.preventDefault(); setError('');
-    const password = engineerPasswords[engineerId] || '';
-    try {
-      await request(`/engineers/${engineerId}/password`, { method: 'PATCH', body: JSON.stringify({ password }) });
-      setEngineerPasswords((current) => ({ ...current, [engineerId]: '' }));
-      setToast('Engineer password updated. Share it securely with the engineer.');
-      refresh();
-      setTimeout(() => setToast(''), 5000);
-    } catch (exception) { setError(exception.message); }
-  }
+  const members = [...team, ...engineers.map(person => ({ ...person, role: 'engineer', department: 'Engineer' }))];
+  const filteredMembers = members.filter(person => (departmentFilter === 'all' || (person.department || (person.role === 'service' ? 'Service' : person.role === 'sales' ? 'Sales' : 'Admin')).toLowerCase() === departmentFilter) && [person.name, person.email, person.mobile].filter(Boolean).join(' ').toLowerCase().includes(teamSearch.trim().toLowerCase()));
   return <div className="data-page">
     <div className="page-heading"><div><span className="eyebrow">ACCESS MANAGEMENT</span><h1>Your team</h1><p>Manage the people who keep every machine moving.</p></div></div>
     {error && <div className="alert-error">{error}</div>}
-    <div className="team-grid">
+    <div className="team-grid team-grid-unified">
       <section className="panel team-panel">
-        <div className="panel-heading"><div><span className="eyebrow">BACK OFFICE</span><h2>Admin, service & sales users</h2></div></div>
+        <div className="panel-heading"><div><span className="eyebrow">TEAM MANAGEMENT</span><h2>Team members</h2></div></div>
         <form className="team-add-form" onSubmit={addUser}>
           <input required placeholder="Full name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-          <input required type="email" placeholder="Work email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
-          <input required minLength="12" type="password" placeholder="Password (12+ chars)" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
-          <select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}><option value="service">Service</option><option value="sales">Sales</option><option value="admin">Admin</option></select>
+          <input required type={form.role === 'engineer' ? 'tel' : 'email'} placeholder={form.role === 'engineer' ? 'Mobile number' : 'Work email'} value={form.role === 'engineer' ? form.mobile : form.email} onChange={(e) => setForm({ ...form, [form.role === 'engineer' ? 'mobile' : 'email']: e.target.value })} />
+          <input required minLength={form.role === 'engineer' ? 8 : 12} type="password" placeholder={form.role === 'engineer' ? 'Password (8+ chars)' : 'Password (12+ chars)'} value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
+          <select aria-label="Department" value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}><option value="service">Service</option><option value="sales">Sales</option><option value="admin">Admin</option><option value="it">IT</option><option value="purchase">Purchase</option><option value="engineer">Engineer</option></select>
           <button className="button button-primary button-sm"><Plus size={15} /> Add</button>
         </form>
-                <div className="team-list">{team.map((person) => <div className="team-user-member" key={person._id}>
-          <div className="team-row"><span className="profile-avatar">{person.name[0]}</span><span><b>{person.name}</b><small>{person.email}</small></span><span className="role-pill">{person.role}</span><button type="button" className="button button-outline button-sm team-password-toggle" disabled={passwordBusy} aria-expanded={passwordUser === person._id} aria-controls={`password-form-${person._id}`} onClick={() => toggleUserPassword(person._id)}>Change password</button></div>
-          {passwordUser === person._id && <form id={`password-form-${person._id}`} className="team-user-password-form form-stack" onSubmit={event => updateUserPassword(event, person)}>
-            <label className="field-label">New password for {person.name}<input type="password" autoComplete="new-password" required minLength="12" maxLength="72" value={newUserPassword} onChange={event => setNewUserPassword(event.target.value)} disabled={passwordBusy} placeholder="New password (12–72 characters)" autoFocus /></label>
-            <label className="field-label">Confirm new password<input type="password" autoComplete="new-password" required minLength="12" maxLength="72" value={confirmUserPassword} onChange={event => setConfirmUserPassword(event.target.value)} disabled={passwordBusy} placeholder="Enter the new password again" /></label>
+                <div className="team-member-filters"><input aria-label="Search team members" placeholder="Search name, email or mobile" value={teamSearch} onChange={e => setTeamSearch(e.target.value)} /><select aria-label="Filter team department" value={departmentFilter} onChange={e => setDepartmentFilter(e.target.value)}><option value="all">All departments</option>{['Service', 'Sales', 'Admin', 'IT', 'Purchase', 'Engineer'].map(department => <option key={department} value={department.toLowerCase()}>{department}</option>)}</select><small>{filteredMembers.length} of {members.length} members</small></div>
+        <div className="team-list">{filteredMembers.map((person) => <div className="team-user-member" key={person.role + person._id}>
+          <div className="team-row"><span className="profile-avatar">{person.name[0]}</span><span><b>{person.name}</b><small>{person.email || person.mobile}</small></span><span className="role-pill">{person.systemAdmin ? 'System admin' : person.department || person.role}</span><EmployeeDeleteButton employee={person} disabled={passwordBusy} onDeleted={() => { refresh(); setToast('Employee deleted. History retained.'); }} /><button type="button" className="button button-outline button-sm team-password-toggle" disabled={passwordBusy} aria-expanded={passwordUser === person.role + ':' + person._id} aria-controls={`password-form-${person.role}-${person._id}`} onClick={() => toggleUserPassword(person.role + ':' + person._id)}>Change password</button></div>
+          {passwordUser === person.role + ':' + person._id && <form id={`password-form-${person.role}-${person._id}`} className="team-user-password-form form-stack" onSubmit={event => updateUserPassword(event, person)}>
+            <label className="field-label">New password for {person.name}<input type="password" autoComplete="new-password" required minLength={person.role === 'engineer' ? 8 : 12} maxLength={person.role === 'engineer' ? 128 : 72} value={newUserPassword} onChange={event => setNewUserPassword(event.target.value)} disabled={passwordBusy} placeholder={person.role === 'engineer' ? 'New password (8–128 characters)' : 'New password (12–72 characters)'} autoFocus /></label>
+            <label className="field-label">Confirm new password<input type="password" autoComplete="new-password" required minLength={person.role === 'engineer' ? 8 : 12} maxLength={person.role === 'engineer' ? 128 : 72} value={confirmUserPassword} onChange={event => setConfirmUserPassword(event.target.value)} disabled={passwordBusy} placeholder="Enter the new password again" /></label>
             {passwordError && <div className="alert-error" role="alert">{passwordError}</div>}
-            <div className="team-password-actions"><button className="button button-primary button-sm" disabled={passwordBusy}>{passwordBusy ? 'Updating…' : 'Update password'}</button><button type="button" className="button button-outline button-sm" disabled={passwordBusy} onClick={() => toggleUserPassword(person._id)}>Cancel</button></div>
+            <div className="team-password-actions"><button className="button button-primary button-sm" disabled={passwordBusy}>{passwordBusy ? 'Updating…' : 'Update password'}</button><button type="button" className="button button-outline button-sm" disabled={passwordBusy} onClick={() => toggleUserPassword(person.role + ':' + person._id)}>Cancel</button></div>
           </form>}
-        </div>)}</div>
+        </div>)}</div>{!filteredMembers.length && <p className="empty-state">No team members match this filter.</p>}
       </section>
-      <section className="panel team-panel">
-        <div className="panel-heading"><div><span className="eyebrow">FIELD TEAM</span><h2>Installation engineers</h2></div></div>
-        <form className="team-add-form engineer-add" onSubmit={addEngineer}>
-          <input required placeholder="Engineer name" value={engineerForm.name} onChange={(e) => setEngineerForm({ ...engineerForm, name: e.target.value })} />
-          <input required inputMode="tel" placeholder="Mobile number" value={engineerForm.mobile} onChange={(e) => setEngineerForm({ ...engineerForm, mobile: e.target.value })} />
-          <input required minLength="8" maxLength="128" type="password" autoComplete="new-password" placeholder="Password (8+ chars)" value={engineerForm.password} onChange={(e) => setEngineerForm({ ...engineerForm, password: e.target.value })} />
-          <button className="button button-primary button-sm"><Plus size={15} /> Add</button>
-        </form>
-        <div className="team-list">{engineers.map((person) => <div className="engineer-member" key={person._id}>
-          <div className="team-row"><span className="profile-avatar engineer-avatar">{person.name[0]}</span><span><b>{person.name}</b><small>{person.mobile} · {person.passwordConfigured ? 'Password set' : 'Password not set'}</small></span><span className={`role-pill ${person.active ? 'active-role' : ''}`}>{person.active ? 'Active' : 'Inactive'}</span></div>
-          <form className="engineer-password-form" onSubmit={(event) => updateEngineerPassword(event, person._id)}>
-            <input required minLength="8" maxLength="128" type="password" autoComplete="new-password" aria-label={`Set password for ${person.name}`} placeholder="New password (8+ chars)" value={engineerPasswords[person._id] || ''} onChange={(event) => setEngineerPasswords((current) => ({ ...current, [person._id]: event.target.value }))} />
-            <button className="button button-outline button-sm">Set password</button>
-          </form>
-        </div>)}</div>
-      </section>
+
     </div>
     {toast && <div className="toast"><Check size={16} />{toast}</div>}
   </div>;

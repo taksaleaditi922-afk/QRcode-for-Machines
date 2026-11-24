@@ -1,3 +1,4 @@
+import { companyQrUrl } from '../company-routes.js';
 import { customerDetails } from './scan-service.js';
 import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import QRCode from 'qrcode';
@@ -9,7 +10,7 @@ import { parse, codeSchema, batchSchema, linkSchema, adminChangeSchema, reassign
 const fail = (message, status = 422) => Object.assign(new Error(message), { status });
 const key = data => `${data.customerType}:${data.customerId}`;
 const location = gps => ({ type: 'Point', coordinates: [gps.longitude, gps.latitude], accuracy: gps.accuracy, capturedAt: new Date(gps.capturedAt) });
-const url = code => new URL(`/q/${code}`, config.publicUrl.split(',')[0]).href;
+const url = () => companyQrUrl();
 const event = (req, action, fields = {}) => ({ action, actorId: req.qrUser.id, actorRole: req.qrUser.role, actorName: req.qrUser.name, at: new Date(), ...fields });
 const hash = (action, data) => createHash('sha256').update(JSON.stringify({ action, data })).digest('hex');
 async function customer(data) {

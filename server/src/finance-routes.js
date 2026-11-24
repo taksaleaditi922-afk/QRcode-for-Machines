@@ -29,7 +29,7 @@ router.use(authenticate, asyncHandler(async (req, _res, next) => {
 const admin = (req, _res, next) => req.actor.role === 'admin' ? next() : next(fail('Admin access required.', 403));
 const claimant = (req, _res, next) => ['engineer', 'sales'].includes(req.actor.role) ? next() : next(fail('Expense claims must be submitted from an engineer or salesperson account.', 403));
 async function staffList() {
-  const [engineers, sales] = await Promise.all([Engineer.find().select('name active'), User.find({ role: 'sales' }).select('name')]);
+  const [engineers, sales] = await Promise.all([Engineer.find({ deletedAt: null }).select('name active'), User.find({ role: 'sales', deletedAt: null, active: { $ne: false } }).select('name')]);
   return [...engineers.map(e => ({ key: `engineer:${e.id}`, name: e.name, role: 'engineer', active: e.active })), ...sales.map(u => ({ key: `sales:${u.id}`, name: u.name, role: 'sales', active: true }))];
 }
 async function target(req) {

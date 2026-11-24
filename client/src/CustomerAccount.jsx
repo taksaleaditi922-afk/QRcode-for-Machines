@@ -24,27 +24,14 @@ export default function CustomerAccount({ token }) {
   }, [token]);
 
   return <section className="customer-account">
-    <h2>Your quotations</h2>
+    <h2>Your machines</h2>
     {error && <div className="alert-error" role="alert">{error}</div>}
-    {!account && !error && <p role="status">Loading your account…</p>}
-    {account?.quotations.map(quote => <article className="customer-account-quote" key={quote._id}>
-      <header><b>{quote.number}</b><span>{quote.status}</span></header>
-      <p>{date(quote.createdAt)} · Valid until {date(quote.validUntil)} · <b>{money(quote.totals?.total)}</b></p>
-      <details>
-        <summary>Quotation details</summary>
-        <ul>{quote.items.map((item, index) => <li key={item.product || index}>{item.name} · Qty {item.quantity} · {item.make || ''} {item.model || ''}</li>)}</ul>
-        {quote.terms && <p>{quote.terms}</p>}
-        {quote.qrCodes?.length > 0 && <div className="customer-account-qrs">
-          <b>Linked machine QR codes</b>
-          {quote.qrCodes.map(machine => <a href={machine.qrUrl} key={machine._id} target="_blank" rel="noreferrer">
-            <img src={machine.qrImage} alt={'Machine QR ' + machine.machineCode} />
-            <span>{machine.machineCode} · {machine.status}</span>
-          </a>)}
-        </div>}
-      </details>
+    {!account && !error && <p role="status">Loading your machines?</p>}
+    {account?.machines?.map(machine => <article className="customer-account-purchase" key={machine._id}>
+      <b>{machine.productType || 'Machine'}</b><span>Product no.: {machine.serialNumber || 'Not recorded'}</span>
     </article>)}
-    {account && !account.quotations.length && <p className="muted">No quotations are linked to your verified account.</p>}
-    <h2>Mapped past purchases</h2>
+    {account && !account.machines?.length && <p className="muted">No machines are linked to your verified account yet.</p>}
+    <h2>Previously purchased machines</h2>
     {account?.customers.flatMap(customer => customer.purchaseHistory || []).map(item => <article className="customer-account-purchase" key={item._id}>
       <b>{item.productName} · Qty {item.quantity}</b>
       <span>{date(item.purchaseDate)}{item.serialNumber ? ' · S/N ' + item.serialNumber : ''}{item.modelNumber ? ' · Model ' + item.modelNumber : ''}</span>

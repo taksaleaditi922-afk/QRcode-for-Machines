@@ -1,3 +1,6 @@
+import estimateTemplate from '../../shared/quotation-template.json' with {type:'json'};
+export const quotationDefaultTerms = estimateTemplate.terms;
+export function quotationDefaultExpiry(now=Date.now()){const date=new Date(quotationToday(now)+'T12:00:00Z');const day=date.getUTCDate();date.setUTCDate(1);date.setUTCMonth(date.getUTCMonth()+estimateTemplate.validityMonths);const last=new Date(Date.UTC(date.getUTCFullYear(),date.getUTCMonth()+1,0)).getUTCDate();date.setUTCDate(Math.min(day,last));return date.toISOString().slice(0,10);}
 export const quotationToday = (now = Date.now()) => new Date(now + 330 * 60000).toISOString().slice(0, 10);
 
 export function quotationPayload(draft, customer, now = Date.now()) {

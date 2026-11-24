@@ -1,3 +1,5 @@
+import { attendanceFields } from './attendance-fields.js';
+import { categorySchemaFields } from './customer-categories.js';
 import { customerLocation } from './customer-location.js';
 import { customerChangeSchema } from './customer-history.js';
 import mongoose from 'mongoose';
@@ -6,6 +8,7 @@ import bcrypt from 'bcryptjs';
 const { Schema, model } = mongoose;
 const photoSchema = new Schema({ filename: String, url: String }, { _id: false });
 const serviceReportSchema = new Schema({
+  submittedByName: String, submittedBy: { type: Schema.Types.ObjectId, ref: 'Engineer' },
   reportType: { type: String, enum: ['Installation', 'Service'], required: true },
   trainingRecipientName: { type: String, required: true },
   trainingRecipientMobile: { type: String, required: true },
@@ -13,6 +16,7 @@ const serviceReportSchema = new Schema({
   managerMobile: { type: String, required: true },
   ownerName: { type: String, required: true },
   ownerMobile: { type: String, required: true },
+  managerSameAsOwner: { type: Boolean, default: false },
   mechanicName: { type: String, required: true },
   mechanicMobile: { type: String, required: true },
   state: { type: String, required: true },
@@ -40,7 +44,7 @@ const machineSchema = new Schema({
   status: { type: String, enum: ['generated', 'installed', 'registered'], default: 'generated', index: true },
   productType: String, model: String, serialNumber: { type: String, index: true }
 }, { timestamps: true });
-machineSchema.add({
+machineSchema.add({ product: { type: Schema.Types.ObjectId, ref: 'Product' }, purchaseDate: Date, modelNumber: String, manufacturingDate: Date, installationDate: Date, coverageStatus: { type: String, enum: ['Warranty', 'AMC', 'Out of Warranty'], default: 'Warranty' },
   qrImage: { type: String, maxlength: 200000 },
   qrDeletedAt: { type: Date, default: null, index: true },
   assignedEngineer: { type: Schema.Types.ObjectId, ref: 'Engineer', index: true },
@@ -72,12 +76,18 @@ const customerSchema = new Schema({
   email: String, address: String, location: { latitude: Number, longitude: Number }, machine: { type: Schema.Types.ObjectId, ref: 'Machine', required: true, unique: true },
   serialNumber: { type: String, required: true }, model: String, productType: String, purchaseDate: Date, dealer: String
 }, { timestamps: true });
+customerSchema.add({ contacts: [{ name: { type: String, maxlength: 150 }, role: { type: String, enum: ['owner', 'manager', 'operator', 'other'], default: 'operator' }, mobile: { type: String, required: true, match: /^\+?\d{10,15}$/ } }] });
+customerSchema.add(categorySchemaFields());
+customerSchema.add({ district: String, ownerMobile: String, managerSameAsOwner: { type: Boolean, default: false } });
 customerSchema.plugin(customerLocation);
 const ticketSchema = new Schema({
+  requestLocation: { latitude:Number, longitude:Number, capturedAt:Date },
   ticketNumber: { type: String, unique: true, index: true },
   machine: { type: Schema.Types.ObjectId, ref: 'Machine', required: true, index: true },
-  customer: { type: Schema.Types.ObjectId, ref: 'Customer', required: true },
+  customer: { type: Schema.Types.ObjectId, ref: 'Customer', required: function () { return !this.salesCustomer; } },
+  salesCustomer: { type: Schema.Types.ObjectId, ref: 'SalesCustomer', index: true },
   machineType: String,
+  affectedProducts: [{ machine: { type: Schema.Types.ObjectId, ref: 'Machine', required: true }, productName: String, productNumber: String, model: String }],
   issueCategory: { type: String, required: true, enum: ['Error code', 'Not starting', 'Noise', 'Performance', 'Other'] },
   description: { type: String, required: true },
   errorCode: String, photos: [photoSchema],
@@ -92,7 +102,9 @@ const ticketSchema = new Schema({
   idempotencyKey: { type: String, unique: true, sparse: true }
 }, { timestamps: true });
 ticketSchema.index({ createdAt: -1 });
+ticketSchema.index({ 'affectedProducts.machine': 1, createdAt: -1 });
 const engineerSchema = new Schema({
+  deletedAt: { type: Date, default: null }, deletedBy: { type: Schema.Types.ObjectId, ref: 'User' }, deletedByName: String,
   pendingInstallation: String,
   name: { type: String, required: true },
   mobile: { type: String, required: true, unique: true },
@@ -103,11 +115,16 @@ const engineerAttendanceSchema = new Schema({
   engineer: { type: Schema.Types.ObjectId, ref: 'Engineer', required: true, index: true },
   engineerName: { type: String, required: true, maxlength: 150 },
   dateKey: { type: String, required: true, match: /^\d{4}-\d{2}-\d{2}$/ },
-  punchOutAt: { type: Date, required: true, default: Date.now },
-  punchOutPhoto: { type: photoSchema, required: true }
-}, { timestamps: true });
+  punchOutAt: { type: Date },
+  punchOutPhoto: { type: photoSchema },
+  ...attendanceFields
+}, { timestamps: true, optimisticConcurrency: true });
 engineerAttendanceSchema.index({ engineer: 1, dateKey: 1 }, { unique: true });
+engineerAttendanceSchema.index({ dateKey: -1, employeeRole: 1 });
 const userSchema = new Schema({
+  systemAdmin: { type: Boolean, default: false },
+  active: { type: Boolean, default: true }, deletedAt: { type: Date, default: null }, deletedBy: { type: Schema.Types.ObjectId, ref: 'User' }, deletedByName: String,
+  department: { type: String, enum: ['Service', 'Sales', 'Admin', 'IT', 'Purchase'] },
   name: { type: String, required: true }, email: { type: String, required: true, unique: true, lowercase: true },
   passwordHash: { type: String, required: true }, role: { type: String, enum: ['admin', 'service', 'sales'], default: 'service' }
 }, { timestamps: true });
@@ -119,6 +136,7 @@ const otpSchema = new Schema({
   attempts: { type: Number, default: 0 }
 });
 userSchema.methods.comparePassword = function comparePassword(password) { return bcrypt.compare(password, this.passwordHash); };
+userSchema.index({ systemAdmin: 1 }, { unique: true, partialFilterExpression: { systemAdmin: true }, name: 'one_system_admin' });
 userSchema.statics.hashPassword = (password) => bcrypt.hash(password, 12);
 
 export const Machine = model('Machine', machineSchema);

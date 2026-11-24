@@ -27,6 +27,14 @@ test('only current admins can change team passwords; old credentials fail and pa
     assert.equal((await call(null, path, 'PATCH', { password: replacement })).status, 401);
     assert.equal((await call(service, path, 'PATCH', { password: replacement })).status, 403);
     assert.equal((await call(sales, path, 'PATCH', { password: replacement })).status, 403);
+    for (const [choice, department] of [['it', 'IT'], ['purchase', 'Purchase']]) {
+      const created = await call(admin, '/users', 'POST', { name: department + ' colleague', email: choice + '@departments.invalid', password: original, role: choice });
+      assert.equal(created.status, 201); assert.equal(created.body.user.department, department); assert.equal(created.body.user.role, 'service');
+      const stored = await User.findById(created.body.user.id); assert.equal(stored.department, department); assert.equal(stored.role, 'service');
+      const listed = await call(admin, '/users', 'GET'); assert.equal(listed.body.items.find(person => person._id === stored.id).department, department);
+      assert.equal((await call(null, '/auth/login', 'POST', { email: stored.email, password: original })).status, 200);
+      assert.equal((await call(stored, '/users', 'POST', { name: 'Denied', email: 'denied@departments.invalid', password: original, role: 'admin' })).status, 403);
+    }
     for (const password of ['short', 'x'.repeat(73), '界'.repeat(30), undefined, 123456789012]) assert.equal((await call(admin, path, 'PATCH', { password })).status, 422);
     assert.equal((await User.findById(sales.id)).passwordHash, hash);
     assert.equal((await call(admin, '/users/not-an-id/password', 'PATCH', { password: replacement })).status, 422);

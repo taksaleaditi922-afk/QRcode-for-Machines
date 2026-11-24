@@ -1,3 +1,6 @@
+import { requireDuplicateReview } from './customer-duplicates.js';
+import categoryRouter, { CustomerCategory, resolveClassification, classificationFields } from './customer-categories.js';
+import { point } from './customer-location.js';
 import customerImport from './customer-import.js';
 import { customerValidators } from './customer-validation.js';
 import { deleteCustomer } from './customer-delete.js';
@@ -14,9 +17,10 @@ import { reverseGeocode } from './customer-location.js';
 import ExcelJS from 'exceljs';
 const router = Router();
 router.use('/field/customers/import', customerImport);
+router.use('/field/categories', categoryRouter);
 const fail = (message, status) => Object.assign(new Error(message), { status });
 router.post('/auth/sales/login', [body('email').isEmail().normalizeEmail(), body('password').isLength({ min: 1, max: 128 }), validate], asyncHandler(async (req, res) => {
-  const user = await User.findOne({ email: req.body.email, role: 'sales' });
+  const user = await User.findOne({ email: req.body.email, role: 'sales', deletedAt: null, active: { $ne: false } });
   if (!user || !await user.comparePassword(req.body.password)) throw fail('Email or password is incorrect.', 401);
   res.json({ token: jwt.sign({ id: user.id, role: 'sales', name: user.name }, config.jwtSecret, { expiresIn: '8h' }), user: { id: user.id, name: user.name, email: user.email, role: 'sales' } });
 }));
@@ -33,7 +37,7 @@ router.use('/field', authenticate, asyncHandler(async (req, _res, next) => {
 }));
 router.get('/field/session', (req, res) => res.json({ user: { id: String(req.fieldUser._id), role: req.fieldUser.role, name: req.fieldUser.name } }));
 router.get('/field/location/reverse', [query('latitude').isFloat({ min: -90, max: 90 }), query('longitude').isFloat({ min: -180, max: 180 }), validate], asyncHandler(async (req, res) => {
-  if (!['admin', 'sales'].includes(req.fieldUser.role)) throw fail('Location lookup is available to sales and admin only.', 403);
+  if (!['admin', 'sales', 'engineer'].includes(req.fieldUser.role)) throw fail('Location lookup is available to admin, sales and engineers only.', 403);
   res.json(await reverseGeocode(req.query.latitude, req.query.longitude));
 }));
 router.get('/field/customers/export.xlsx', asyncHandler(async (_req, res) => {
@@ -41,6 +45,7 @@ router.get('/field/customers/export.xlsx', asyncHandler(async (_req, res) => {
     SalesCustomer.find({ deletedAt: null }).sort({ createdAt: -1 }),
     Customer.find({ deletedAt: null }).populate('machine', 'machineCode').sort({ createdAt: -1 }).lean()
   ]);
+  const categoryNames = new Map((await CustomerCategory.find().lean()).map(c => [String(c._id), c.name]));
   const crmMobiles = new Set(crm.map(customer => phoneKey(customer.mobile)));
   const registeredUnique = registered.filter(customer => !crmMobiles.has(phoneKey(customer.mobile)));
   const workbook = new ExcelJS.Workbook();
@@ -54,10 +59,12 @@ router.get('/field/customers/export.xlsx', asyncHandler(async (_req, res) => {
     { header: 'Address', key: 'address', width: 42 },
     { header: 'City', key: 'city', width: 22 },
     { header: 'State', key: 'state', width: 22 },
+    { header: 'District', key: 'district', width: 22 },
     { header: 'PIN code', key: 'pinCode', width: 14 },
     { header: 'Owner', key: 'owner', width: 22 },
     { header: 'Manager', key: 'manager', width: 22 },
     { header: 'Manager mobile', key: 'managerMobile', width: 18 },
+    { header: 'Owner mobile', key: 'ownerMobile', width: 18 },
     { header: 'Source', key: 'source', width: 16 },
     { header: 'Grade', key: 'grade', width: 12 },
     { header: 'Credit days', key: 'creditDays', width: 14 },
@@ -70,18 +77,22 @@ router.get('/field/customers/export.xlsx', asyncHandler(async (_req, res) => {
     { header: 'Model', key: 'model', width: 20 },
     { header: 'Serial number', key: 'serial', width: 24 },
     { header: 'Purchase date', key: 'purchaseDate', width: 20 },
-    { header: 'Added', key: 'createdAt', width: 22 }
+    { header: 'Added', key: 'createdAt', width: 22 },
+    { header: 'Contact Person', key: 'contactPerson', width: 24 }, { header: 'User Name', key: 'userName', width: 24 }, { header: 'User Contact No', key: 'userMobile', width: 20 }, { header: 'Opening Balance (INR)', key: 'openingBalance', width: 24 }, { header: 'Opening Balance Date', key: 'openingBalanceDate', width: 24 },
+    { header: 'Category', key: 'category', width: 24 }, { header: 'Subcategory', key: 'subCategory', width: 24 }, { header: 'GSTIN', key: 'gstin', width: 22 }, { header: 'Shipping address', key: 'shippingAddress', width: 42 },
   ];
   for (const customer of crm) {
     customers.addRow({
-      type: 'CRM',
+      type: 'CRM', contactPerson: customer.contactPerson, userName: customer.userName, userMobile: customer.userMobile, openingBalance: customer.openingBalance || 0, openingBalanceDate: customer.openingBalanceDate, category: categoryNames.get(String(customer.category)), subCategory: categoryNames.get(String(customer.subCategory)), gstin: customer.gstin, shippingAddress: customer.shippingAddress, email: customer.email,
       name: customer.name,
       mobile: customer.mobile,
       address: customer.address,
       city: customer.city,
       state: customer.state,
+      district: customer.district,
       pinCode: customer.pinCode,
       owner: customer.ownerName,
+      ownerMobile: customer.ownerMobile,
       manager: customer.managerName,
       managerMobile: customer.managerMobile,
       source: customer.source,
@@ -96,15 +107,17 @@ router.get('/field/customers/export.xlsx', asyncHandler(async (_req, res) => {
   }
   for (const customer of registeredUnique) {
     customers.addRow({
-      type: 'Registered',
+      type: 'Registered', grade: customer.grade, contactPerson: customer.contactPerson, userName: customer.userName, userMobile: customer.userMobile, openingBalance: customer.openingBalance || 0, openingBalanceDate: customer.openingBalanceDate, category: categoryNames.get(String(customer.category)), subCategory: categoryNames.get(String(customer.subCategory)), gstin: customer.gstin, shippingAddress: customer.shippingAddress,
       name: customer.name,
       mobile: customer.mobile,
       email: customer.email,
       address: customer.address,
       city: customer.city,
       state: customer.state,
+      district: customer.district,
       pinCode: customer.pinCode,
       owner: customer.ownerName,
+      ownerMobile: customer.ownerMobile,
       manager: customer.managerName,
       managerMobile: customer.managerMobile,
       latitude: customer.location?.latitude,
@@ -155,19 +168,39 @@ router.get('/field/customers/export.xlsx', asyncHandler(async (_req, res) => {
   await workbook.xlsx.write(res);
   res.end();
 }));
+router.post('/field/customers', [...customerValidators(), validate], asyncHandler(async (req, res) => {
+  if (!['admin', 'sales', 'engineer'].includes(req.fieldUser.role)) throw fail('Customer creation is not permitted for this role.', 403);
+  const fields = [...classificationFields, 'contacts', 'name', 'mobile', 'address', 'city', 'state', 'district', 'pinCode', 'ownerName', 'ownerMobile', 'managerSameAsOwner', 'managerName', 'managerMobile', 'source', 'competitorBrands', 'location', ...(req.fieldUser.role === 'admin' ? ['grade', 'creditDays', 'creditLimit', 'openingBalance', 'openingBalanceDate'] : [])];
+  const data = { ...Object.fromEntries(fields.filter(k => req.body[k] !== undefined).map(k => [k, req.body[k]])), ...await resolveClassification(req.body) };
+  if ((req.fieldUser.role !== 'admin' || data.location) && !point(data.location)) throw fail('Capture GPS or enter both coordinates before adding the customer.', 422);
+  if (!await requireDuplicateReview(req, res, data)) return;
+  const history = customerChange({}, data, req.fieldUser);
+  const record = await SalesCustomer.create({ ...data, createdBy: req.fieldUser._id, createdByName: req.fieldUser.name, lastEditedBy: req.fieldUser.name, lastEditedAt: history.at, changeHistory: [history] });
+  res.status(201).json({ ...record.toJSON(), recordType: 'crm' });
+}));
 router.get('/field/customers', asyncHandler(async (_req, res) => {
-  const [crm, registered] = await Promise.all([SalesCustomer.find({ deletedAt: null }).select('-changeHistory').sort({ createdAt: -1 }), Customer.find({ deletedAt: null }).select('name mobile email address city state pinCode ownerName managerName managerMobile location geoLocation locationSource geocodingStatus machine serialNumber model productType __v lastEditedBy lastEditedAt').sort({ createdAt: -1 })]);
+  const [crm, registered] = await Promise.all([SalesCustomer.find({ deletedAt: null }).select('-changeHistory').sort({ createdAt: -1 }), Customer.find({ deletedAt: null }).select('contacts category subCategory gstin shippingAddress contactPerson userName userMobile openingBalance openingBalanceDate grade name mobile email address city state district pinCode ownerName ownerMobile managerSameAsOwner managerName managerMobile location geoLocation locationSource geocodingStatus machine serialNumber model productType __v lastEditedBy lastEditedAt').sort({ createdAt: -1 })]);
   const crmMobiles = new Set(crm.map(customer => phoneKey(customer.mobile)));
   res.json({ items: [...crm.map(c => ({ ...c.toJSON(), recordType: 'crm' })), ...registered.filter(customer => !crmMobiles.has(phoneKey(customer.mobile))).map(c => ({ ...c.toJSON(), version: c.__v || 0, recordType: 'registered' }))] });
 }));
 const identity = [param('type').isIn(['crm', 'registered']), param('id').isMongoId(), validate];
+router.get('/field/customers/:type/:id', identity, asyncHandler(async(req,res)=>{
+ const crm=req.params.type==='crm';const record=await (crm?SalesCustomer:Customer).findOne({_id:req.params.id,deletedAt:null}).select('-changeHistory');
+ if(!record) throw fail('Customer not found.',404);res.json({...record.toJSON(),recordType:req.params.type,version:crm?record.version:record.__v||0});
+}));
 router.patch('/field/customers/:type/:id', identity, [...customerValidators({ edit: true }), validate], asyncHandler(async (req, res) => {
-  if (!['admin', 'sales'].includes(req.fieldUser.role)) throw fail('Customer editing is available to sales and admin only.', 403);
+  if (!['admin', 'sales', 'engineer'].includes(req.fieldUser.role)) throw fail('Customer editing is available to admin, sales and engineers.', 403);
   const crm = req.params.type === 'crm'; const Model = crm ? SalesCustomer : Customer;
   const record = await Model.findOne({ _id: req.params.id, deletedAt: null }); if (!record) throw fail('Customer not found.', 404);
-  const values = Object.fromEntries(['name', 'mobile', 'address', 'city', 'state', 'pinCode', 'ownerName', 'managerName', 'managerMobile', ...(crm ? ['competitorBrands', 'location', ...(req.fieldUser.role === 'admin' ? ['grade', 'creditDays', 'creditLimit'] : [])] : ['email', 'location'])].filter(k => req.body[k] !== undefined).map(k => [k, req.body[k]]));
+  const values = Object.fromEntries([...classificationFields, 'contacts', 'name', 'mobile', 'address', 'city', 'state', 'district', 'pinCode', 'ownerName', 'ownerMobile', 'managerSameAsOwner', 'managerName', 'managerMobile', ...(req.fieldUser.role === 'admin' ? ['openingBalance', 'openingBalanceDate', 'grade'] : []), ...(crm ? ['competitorBrands', 'location', ...(req.fieldUser.role === 'admin' ? ['grade', 'creditDays', 'creditLimit', 'openingBalance', 'openingBalanceDate'] : [])] : ['email', 'location'])].filter(k => req.body[k] !== undefined).map(k => [k, req.body[k]]));
+  Object.assign(values, await resolveClassification(req.body, record));
+  if (values.managerSameAsOwner ?? record.managerSameAsOwner) {
+    values.managerName = values.ownerName ?? record.ownerName ?? '';
+    values.managerMobile = values.ownerMobile ?? record.ownerMobile ?? '';
+  }
   values.mobile = values.mobile.replace(/\D/g, '');
   if (values.location) values.location = Object.fromEntries(['latitude', 'longitude'].filter(k => values.location[k] !== undefined).map(k => [k, Number(values.location[k])]));
+  if (!await requireDuplicateReview(req, res, { ...record.toObject(), ...values }, record._id)) return;
   const history = customerChange(record.toObject(), values, req.fieldUser);
   const versionKey = crm ? 'version' : '__v';
   const result = await Model.findOneAndUpdate({ _id: record._id, deletedAt: null, [versionKey]: Number(req.body.version) }, { $set: { ...values, lastEditedBy: req.fieldUser.name, lastEditedAt: history.at }, $inc: { [versionKey]: 1 }, ...(Object.keys(history.changes).length ? { $push: { changeHistory: history } } : {}) }, { new: true, runValidators: true });

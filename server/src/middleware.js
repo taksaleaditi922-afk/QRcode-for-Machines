@@ -14,8 +14,9 @@ export async function authenticate(req, res, next) {
   catch { return res.status(401).json({ message: 'Your session has expired. Please sign in again.' }); }
   try {
     if (['admin', 'service', 'sales'].includes(req.user.role)) {
-      const user = await User.findById(req.user.id).select('name role');
+      const user = await User.findById(req.user.id).select('name role active deletedAt');
       if (!user) return res.status(401).json({ message: 'Account no longer exists. Sign in again.' });
+      if (user.deletedAt || user.active === false) return res.status(403).json({ message: 'This employee account has been removed. Contact admin.' });
       req.user.role = user.role; req.user.name = user.name;
     } else if (req.user.role === 'engineer') {
       const engineer = await Engineer.findOne({ _id: req.user.id, active: true }).select('name pendingInstallation');
@@ -28,11 +29,11 @@ export async function authenticate(req, res, next) {
         if (completed) await Engineer.updateOne({ _id: engineer._id, pendingInstallation: code }, { $unset: { pendingInstallation: 1 } });
         else {
           const path = req.originalUrl.split('?')[0].replace(/^\/api/, '');
-          const allowed = (req.method === 'GET' && path.toLowerCase() === '/machines/lookup/' + code.toLowerCase()) || (req.method === 'POST' && ['/installations', '/uploads', '/uploads/invoice', '/engineer/installation/start', '/engineer/attendance/punch-out'].includes(path));
+          const allowed = (req.method === 'GET' && (path.toLowerCase() === '/machines/lookup/' + code.toLowerCase() || path === '/field/location/reverse')) || (req.method === 'POST' && ['/installations', '/uploads', '/uploads/invoice', '/engineer/installation/start', '/engineer/attendance/punch-out'].includes(path));
           if (!allowed || (['/installations', '/engineer/installation/start'].includes(path) && req.body.machineCode?.toUpperCase() !== code)) return res.status(423).json({ message: 'Complete the pending installation before opening other sections.', installationRequired: code });
         }
       }
-    } else if (!['machine-customer', 'machine-enrollment', 'qr-customer', 'verified-customer'].includes(req.user.role)) {
+    } else if (!['company-customer', 'machine-customer', 'machine-enrollment', 'qr-customer', 'verified-customer'].includes(req.user.role)) {
       return res.status(403).json({ message: 'This session role is not permitted.' });
     }
     next();

@@ -48,7 +48,7 @@ test('separate sales login, shared directory, audited edits, read-only quotation
       assert.ok(directory.data.items.every(i => !('changeHistory' in i))); assert.ok(directory.data.items.some(i => i.name === 'Existing registered customer'));
     }
     const edit = { ...c.data, name: 'Updated workshop', version: 1, grade: 'A', creditLimit: 999999 };
-    assert.equal((await call(engineer, `/field/customers/crm/${c.data._id}`, 'PATCH', edit)).status, 403);
+    assert.equal((await call(engineer, `/field/customers/crm/${c.data._id}`, 'PATCH', { ...edit, version: 999 })).status, 409);
     assert.equal((await call(service, `/field/customers/crm/${c.data._id}`, 'PATCH', edit)).status, 403);
     const edited = await call(sales, `/field/customers/crm/${c.data._id}`, 'PATCH', edit); assert.equal(edited.status, 200); assert.equal(edited.data.grade, 'C'); assert.equal(edited.data.creditLimit, 1000);
     assert.equal((await call(other, `/field/customers/crm/${c.data._id}`, 'PATCH', edit)).status, 409);
@@ -75,8 +75,8 @@ test('separate sales login, shared directory, audited edits, read-only quotation
     q = await call(admin, `/sales/quotations/${q.data._id}/status`, 'PATCH', { status: 'Sent', version: 1 }); assert.equal(q.status, 200);
     assert.equal((await call(admin, `/sales/quotations/${q.data._id}/status`, 'PATCH', { status: 'Accepted', version: 1 })).status, 409);
     q = await call(admin, `/sales/quotations/${q.data._id}/status`, 'PATCH', { status: 'Accepted', version: 2 }); assert.equal(q.status, 200);
-    assert.equal((await call(admin, `/sales/quotations/${q.data._id}/order`, 'POST')).status, 403);
-    assert.equal((await Product.findById(product.id)).stock, 2);
+    assert.equal((await call(admin, `/sales/quotations/${q.data._id}/order`, 'POST')).status, 201);
+    assert.equal((await Product.findById(product.id)).stock, 0);
     assert.equal((await call(admin, `/sales/quotations/${q.data._id}/approve`, 'POST')).status, 200);
     const order = await call(admin, `/sales/quotations/${q.data._id}/order`, 'POST'); assert.equal(order.status, 201); assert.equal(order.data.machines.length, 2);
     assert.equal((await call(admin, `/sales/quotations/${q.data._id}/order`, 'POST')).data._id, order.data._id);
@@ -171,7 +171,7 @@ test('separate sales login, shared directory, audited edits, read-only quotation
     assert.equal((await call(sales, '/sales/products/' + product.id, 'PATCH', { price: 1 })).status, 403);
     const catalogueProduct = await Product.create({ name: 'Catalogue product', make: 'VR1', model: 'Q1', price: 500, tax: 18, stock: 3 });
     const salesPayload = { ...payload, clientId: '1c740a23-a67c-4d11-ae42-543da8742338', customer: quoteCustomer.id, items: [{ product: catalogueProduct.id, quantity: 1, discount: 0, unitPrice: 1, tax: 0 }] };
-    const salesQuote = await call(sales, '/sales/quotations', 'POST', salesPayload); assert.equal(salesQuote.status, 201); assert.equal(salesQuote.data.createdByRole, 'sales'); assert.equal(salesQuote.data.approvalStatus, 'pending'); assert.equal(salesQuote.data.salesperson, sales.id); assert.equal(salesQuote.data.totals.total, 59000); assert.equal(salesQuote.data.items[0].unitPrice, 500);
+    const salesQuote = await call(sales, '/sales/quotations', 'POST', salesPayload); assert.equal(salesQuote.status, 201); assert.equal(salesQuote.data.createdByRole, 'sales'); assert.equal(salesQuote.data.approvalStatus, 'not-required'); assert.equal(salesQuote.data.salesperson, sales.id); assert.equal(salesQuote.data.totals.total, 59000); assert.equal(salesQuote.data.items[0].unitPrice, 500);
     const customerToken = jwt.sign({ role: 'verified-customer', mobile: createdCustomer.data.mobile }, config.jwtSecret);
     const customerAccountResponse = await fetch(`http://127.0.0.1:${server.address().port}/customer/account`, { headers: { Authorization: 'Bearer ' + customerToken } });
     assert.equal(customerAccountResponse.status, 200);
@@ -189,9 +189,9 @@ test('separate sales login, shared directory, audited edits, read-only quotation
     const salesQuoteId = salesQuote.data._id;
     await call(admin, '/sales/quotations/' + salesQuoteId + '/status', 'PATCH', { status: 'Sent', version: 1 });
     await call(admin, '/sales/quotations/' + salesQuoteId + '/status', 'PATCH', { status: 'Accepted', version: 2 });
-    assert.equal((await call(admin, '/sales/quotations/' + salesQuoteId + '/order', 'POST')).status, 403);
-    assert.equal((await Product.findById(catalogueProduct.id)).stock, 3);
-    const approvedQuote = await call(admin, '/sales/quotations/' + salesQuoteId + '/approve', 'POST'); assert.equal(approvedQuote.status, 200); assert.equal(approvedQuote.data.approvalStatus, 'approved');
+    assert.equal((await call(admin, '/sales/quotations/' + salesQuoteId + '/order', 'POST')).status, 201);
+    assert.equal((await Product.findById(catalogueProduct.id)).stock, 2);
+    const approvedQuote = await call(admin, '/sales/quotations/' + salesQuoteId + '/approve', 'POST'); assert.equal(approvedQuote.status, 200); assert.equal(approvedQuote.data.approvalStatus, 'not-required');
     const futureCustomerQrs = await call(admin, `/sales/customers/${quoteCustomer.id}/qr-codes`);
     assert.equal(futureCustomerQrs.status, 200); assert.equal(futureCustomerQrs.data.items.length, 1);
     assert.match(futureCustomerQrs.data.items[0].qrImage, /^data:image\/png;base64,/);
@@ -251,8 +251,8 @@ test('separate sales login, shared directory, audited edits, read-only quotation
     assert.equal((await call(sales, '/engineer/attendance')).status, 403);
     const attendance = await call(engineer, '/engineer/attendance'); assert.equal(attendance.status, 200); assert.equal(attendance.data.items.length, 0); assert.equal(attendance.data.today, null);
     const punchOutPhoto = { filename: 'a'.repeat(32) + '.jpg', url: '/uploads/' + 'a'.repeat(32) + '.jpg' };
-    const punchedOut = await call(engineer, '/engineer/attendance/punch-out', 'POST', { punchOutPhoto }); assert.equal(punchedOut.status, 201); assert.equal(punchedOut.data.today.engineerName, engineerDoc.name); assert.equal(punchedOut.data.today.punchOutPhoto.url, punchOutPhoto.url);
-    assert.equal((await call(engineer, '/engineer/attendance/punch-out', 'POST', { punchOutPhoto })).status, 409);
+    const punchedOut = await call(engineer, '/engineer/attendance/punch-out', 'POST', { punchOutPhoto, location: { latitude:19, longitude:73 } }); assert.equal(punchedOut.status, 201); assert.equal(punchedOut.data.today.engineerName, engineerDoc.name); assert.equal(punchedOut.data.today.punchOutPhoto.url, punchOutPhoto.url);
+    assert.equal((await call(engineer, '/engineer/attendance/punch-out', 'POST', { punchOutPhoto, location: { latitude:19, longitude:73 } })).status, 409);
     assert.equal(await EngineerAttendanceRecord.countDocuments({ engineer: engineerDoc._id }), 1);
     assert.equal((await call(sales, '/admin/engineer-attendance')).status, 403);
     const adminAttendance = await call(admin, '/admin/engineer-attendance'); assert.equal(adminAttendance.status, 200); assert.equal(adminAttendance.data.total, 1); assert.equal(adminAttendance.data.items[0].engineerName, engineerDoc.name);

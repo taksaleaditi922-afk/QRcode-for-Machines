@@ -1,0 +1,3 @@
+import { createTheme, ThemeProvider } from '@mui/material/styles';
+const theme = createTheme({ palette: { primary: { main: '#145c4a' }, background: { default: '#f4f7f5' } }, typography: { fontFamily: 'inherit', fontSize: 13, button: { textTransform: 'none', fontWeight: 600 } }, shape: { borderRadius: 10 }, components: { MuiTextField: { defaultProps: { size: 'small', fullWidth: true } }, MuiButton: { defaultProps: { disableElevation: true } }, MuiPaper: { defaultProps: { elevation: 0 }, styleOverrides: { root: { border: '1px solid #e2e9e5' } } } } });
+export default function UiTheme({ children }) { return <ThemeProvider theme={theme}>{children}</ThemeProvider>; }

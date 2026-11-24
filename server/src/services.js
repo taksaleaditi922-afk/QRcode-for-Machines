@@ -3,6 +3,18 @@ import { randomInt } from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { config } from './config.js';
 import { OtpChallenge } from './models.js';
+export function otpDeliveryConfigured() {
+  return Boolean(process.env.MSG91_AUTH_KEY && process.env.MSG91_TEMPLATE_ID || process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN && process.env.TWILIO_FROM);
+}
+
+export async function createDevelopmentChallenge(mobile, purpose) {
+  if (process.env.NODE_ENV === 'production') throw new Error('Development verification is unavailable in production.');
+  const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
+  const codeHash = await bcrypt.hash(code, 10);
+  await OtpChallenge.deleteMany({ mobile, purpose });
+  await OtpChallenge.create({ mobile, purpose, codeHash, expiresAt: new Date(Date.now() + 5 * 60 * 1000) });
+  return { developmentCode: code };
+}
 
 export async function createOtpChallenge(mobile, purpose) {
   const code = String(randomInt(0, 1_000_000)).padStart(6, '0');

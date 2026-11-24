@@ -1,3 +1,9 @@
+import { placeOfSupply } from './quotation-pdf.js';
+import { productClassification } from './product-categories.js';
+import { SalesPolicy, currentSalesPolicy, requiresDiscountApproval } from './sales-policy.js';
+import { companyQrUrl } from './company-routes.js';
+import { requireDuplicateReview } from './customer-duplicates.js';
+import { resolveClassification, classificationFields } from './customer-categories.js';
 import { productData, cataloguePrice } from './product-data.js';
 import productImport from './product-import.js';
 import { orderTransactionsAvailable, orderDatabaseMessage } from './order-support.js';
@@ -33,16 +39,43 @@ const scope = req => req.salesUser.role === 'admin' ? {} : { salesperson: req.us
 const id = [param('id').isMongoId(), validate];
 const searchRegex = value => new RegExp(String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
 router.get('/access', asyncHandler(async (req, res) => { const role = await SalesRole.findOne({ name: req.salesUser.role }); res.json({ ...(req.salesUser.role === 'admin' ? { orderConversionAvailable: await orderTransactionsAvailable() } : {}), role: req.salesUser.role, permissions: req.salesUser.role === 'admin' ? ['view', 'create', 'edit', 'approve', 'export'] : [...new Set([...(role?.permissions || ['view', 'create', 'edit', 'export']), 'create'])] }); }));
+router.get('/discount-exceptions', admin, asyncHandler(async(_req,res)=>res.json({items:await Quotation.find({deletedAt:null,approvalRequired:true,approvedBy:{$exists:false},status:{$nin:['Rejected','Expired','Converted to Order']},validUntil:{$gte:new Date()}}).sort({createdAt:-1}).limit(100)})));
+router.post('/quotations/:id/discount-approval', admin, id, [body('version').isInt({min:1}),validate], asyncHandler(async(req,res)=>{
+ const before=await Quotation.findOne({_id:req.params.id,deletedAt:null}); if(!before) throw fail('Quotation not found.',404);
+ const quote=await Quotation.findOneAndUpdate({_id:before._id,deletedAt:null,version:Number(req.body.version),approvalRequired:true,approvedBy:{$exists:false},status:{$nin:['Rejected','Expired','Converted to Order']},validUntil:{$gte:new Date()}},{$set:{approvedBy:req.user.id},$inc:{version:1}},{new:true});
+ if(!quote) throw fail('Discount request changed or no longer needs approval. Refresh before retrying.',409);await audit(req,'quotation',quote,'approve_discount',before.toObject());res.json(quote);
+}));
+router.get('/discount-master', admin, asyncHandler(async(req,res)=>{
+  const page=Math.max(1,parseInt(req.query.page,10)||1),limit=25;
+  const search=String(req.query.search||'').trim().slice(0,100);
+  const expression=new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),'i');
+  const filter={active:true,...(search?{$or:[{name:expression},{itemCode:expression},{make:expression},{model:expression}]}:{})};
+  const [items,total,policy]=await Promise.all([Product.find(filter).select('name make model itemCode category standardDiscount updatedAt').sort({name:1,_id:1}).skip((page-1)*limit).limit(limit),Product.countDocuments(filter),currentSalesPolicy()]);
+  res.json({items,total,page,limit,policy});
+}));
+router.put('/discount-master/:id', admin, id, [body('standardDiscount').custom(value=>value===null||typeof value==='number'&&Number.isFinite(value)&&value>=0&&value<=100).withMessage('Enter a discount from 0 to 100, or use the default.'),body('updatedAt').isISO8601(),validate],asyncHandler(async(req,res)=>{
+  const before=await Product.findOne({_id:req.params.id,active:true}).lean();if(!before)throw fail('Active product not found.',404);
+  const record=await Product.findOneAndUpdate({_id:before._id,active:true,updatedAt:req.body.updatedAt},{$set:{standardDiscount:req.body.standardDiscount}},{new:true,runValidators:true});
+  if(!record)throw fail('This product changed. Refresh before saving its discount.',409);
+  await audit(req,'product',record,'update_discount_rule',before);res.json(record);
+}));
+router.get('/policy', asyncHandler(async (_req,res) => res.json(await currentSalesPolicy())));
+router.put('/policy', admin, [body('standardDiscount').isFloat({min:0,max:100}), body('version').isInt({min:0}), validate], asyncHandler(async(req,res)=>{
+ const policy=await currentSalesPolicy(); if(policy.version!==Number(req.body.version)) throw fail('Policy changed. Refresh before saving.',409);
+ let saved; if(!policy.version) { try { saved=await SalesPolicy.create({_id:'company',standardDiscount:Number(req.body.standardDiscount),updatedBy:req.user.id}); } catch(error) { if(error.code===11000) throw fail('Policy changed. Refresh before saving.',409); throw error; } } else saved=await SalesPolicy.findOneAndUpdate({_id:'company',version:policy.version},{$set:{standardDiscount:Number(req.body.standardDiscount),updatedBy:req.user.id},$inc:{version:1}},{new:true,runValidators:true});
+ if(!saved) throw fail('Policy changed. Refresh before saving.',409); await audit(req,'sales_policy',saved,'update'); res.json(saved);
+}));
 router.get('/customers', permit('view'), asyncHandler(async (_req, res) => res.json({ items: await SalesCustomer.find({ deletedAt: null }).select('-changeHistory').sort({ createdAt: -1 }) })));
 const cv = [...customerValidators(), validate];
 function customerData(req) {
-  const fields = ['name', 'mobile', 'address', 'city', 'state', 'pinCode', 'ownerName', 'managerName', 'managerMobile', 'source', 'location', 'competitorBrands'];
-  if (req.salesUser.role === 'admin') fields.push('grade', 'creditDays', 'creditLimit');
+  const fields = [...classificationFields, 'contacts', 'name', 'mobile', 'address', 'city', 'state', 'district', 'pinCode', 'ownerName', 'ownerMobile', 'managerSameAsOwner', 'managerName', 'managerMobile', 'source', 'location', 'competitorBrands'];
+  if (req.salesUser.role === 'admin') fields.push('grade', 'creditDays', 'creditLimit', 'openingBalance', 'openingBalanceDate');
   return Object.fromEntries(fields.filter(k => req.body[k] !== undefined).map(k => [k, req.body[k]]));
 }
 router.post('/customers', cv, asyncHandler(async (req, res) => {
-  const data = customerData(req);
+  const data = { ...customerData(req), ...await resolveClassification(req.body) };
   if ((req.salesUser.role === 'sales' || data.location) && !point(data.location)) throw fail('Capture the customer location or enter both valid latitude and longitude before adding this customer.');
+  if (!await requireDuplicateReview(req, res, data)) return;
   const created = customerChange({}, data, req.salesUser);
   const record = await SalesCustomer.create({ ...data, createdBy: req.user.id, createdByName: req.salesUser.name, lastEditedBy: req.salesUser.name, lastEditedAt: created.at, changeHistory: [created] });
   await audit(req, 'customer', record, 'create'); res.status(201).json(record);
@@ -51,8 +84,10 @@ router.patch('/customers/:id', permit('edit'), id, cv, asyncHandler(async (req, 
   const original = await SalesCustomer.findOne({ _id: req.params.id, deletedAt: null });
   if (!original) throw fail('Customer not found.', 404);
   const before = original.toObject();
-  const history = customerChange(before, customerData(req), req.salesUser);
-  const record = await SalesCustomer.findOneAndUpdate({ _id: req.params.id, deletedAt: null, version: req.body.version }, { $set: { ...customerData(req), lastEditedBy: req.salesUser.name, lastEditedAt: history.at }, $inc: { version: 1 }, $push: { changeHistory: history } }, { new: true, runValidators: true });
+  const values = { ...customerData(req), ...await resolveClassification(req.body, original) };
+  if (!await requireDuplicateReview(req, res, { ...before, ...values }, original._id)) return;
+  const history = customerChange(before, values, req.salesUser);
+  const record = await SalesCustomer.findOneAndUpdate({ _id: req.params.id, deletedAt: null, version: req.body.version }, { $set: { ...values, lastEditedBy: req.salesUser.name, lastEditedAt: history.at }, $inc: { version: 1 }, $push: { changeHistory: history } }, { new: true, runValidators: true });
   if (!record) throw fail('Customer changed. Reload and review changes.', 409);
   await audit(req, 'customer', record, 'edit', before); res.json(record);
 }));
@@ -62,6 +97,9 @@ router.post('/customers/:id/purchases', admin, id, [
   body('quantity').isInt({ min: 1, max: 100000 }),
   body('serialNumber').optional({ values: 'falsy' }).isString().isLength({ max: 200 }),
   body('modelNumber').optional({ values: 'falsy' }).isString().isLength({ max: 200 }),
+  body('manufacturingDate').optional({ values:'falsy' }).isISO8601(),
+  body('installationDate').optional({ values:'falsy' }).isISO8601(),
+  body('coverageStatus').optional().isIn(['Warranty','AMC','Out of Warranty']),
   body('warrantyEndDate').optional({ values: 'falsy' }).isISO8601(),
   validate
 ], asyncHandler(async (req, res) => {
@@ -81,6 +119,7 @@ router.post('/customers/:id/purchases', admin, id, [
     quantity: Number(req.body.quantity),
     serialNumber: req.body.serialNumber?.trim(),
     modelNumber: req.body.modelNumber?.trim(),
+    manufacturingDate: req.body.manufacturingDate || undefined, installationDate: req.body.installationDate || undefined, coverageStatus: req.body.coverageStatus || 'Warranty',
     warrantyEndDate: req.body.warrantyEndDate ? new Date(req.body.warrantyEndDate) : undefined,
     createdBy: req.user.id
   });
@@ -93,14 +132,14 @@ router.get('/products', permit('view'), asyncHandler(async (req, res) => {
   res.json({ items: await Product.find(filter).limit(100).sort({ name: 1 }) });
 }));
 router.post('/products', admin, asyncHandler(async (req, res) => {
-  const record = await Product.create(productData(req.body));
+  const record = await Product.create({...productData(req.body),...await productClassification(req.body)});
   await audit(req, 'product', record, 'create'); res.status(201).json(record);
 }));
 router.patch('/products/:id', admin, id, asyncHandler(async (req, res) => {
   const before = await Product.findById(req.params.id).lean();
   if (!before) throw fail('Product not found.', 404);
   if (!req.body.updatedAt) throw fail('Reload the product before editing.', 409);
-  const values = productData(req.body);
+  const values = {...productData(req.body),...await productClassification(req.body,before)};
   if (values.itemType !== (before.itemType || 'product')) throw fail('Item type cannot be changed after creation. Create a separate item.', 409);
   const record = await Product.findOneAndUpdate({ _id: req.params.id, updatedAt: req.body.updatedAt }, { $set: values }, { new: true, runValidators: true });
   if (!record) throw fail('Product changed. Reload before editing stock or prices.', 409);
@@ -119,10 +158,16 @@ router.get('/quotations', permit('view'), asyncHandler(async (req, res) => {
   }
   res.json({ items: items.map(item => ({ ...item.toJSON(), qrCodes: byQuotation.get(String(item._id)) || [] })) });
 }));
+router.get('/customers/:id/products', permit('view'), id, asyncHandler(async (req, res) => {
+  const customer = await SalesCustomer.findOne({ _id: req.params.id, deletedAt: null }).select('_id');
+  if (!customer) throw fail('Customer not found.', 404);
+  const items = await Machine.find({ salesCustomer: customer._id }).select('productType model serialNumber status createdAt').sort({ createdAt: -1 }).lean();
+  res.json({ items });
+}));
 router.get('/customers/:id/qr-codes', permit('view'), id, asyncHandler(async (req, res) => {
   const customer = await SalesCustomer.findOne({ _id: req.params.id, deletedAt: null }).select('_id');
   if (!customer) throw fail('Customer not found.', 404);
-  const machines = await Machine.find({ salesCustomer: customer._id, quotation: { $ne: null }, qrImage: { $exists: true }, qrDeletedAt: null }).select('machineCode qrUrl qrImage status quotation createdAt').sort({ createdAt: -1 }).lean();
+  const machines = await Machine.find({ salesCustomer: customer._id, quotation: { $ne: null }, qrImage: { $exists: true }, qrDeletedAt: null }).select('machineCode productType model serialNumber qrUrl qrImage status quotation createdAt').sort({ createdAt: -1 }).lean();
   const quotations = await Quotation.find({ _id: { $in: machines.map(machine => machine.quotation).filter(Boolean) } }).select('number').lean();
   const quoteNumbers = new Map(quotations.map(quote => [String(quote._id), quote.number]));
   res.json({ items: machines.map(machine => ({ ...machine, quotationNumber: quoteNumbers.get(String(machine.quotation)) || '' })) });
@@ -243,22 +288,23 @@ router.delete('/qr-archive/:id', admin, id, asyncHandler(async (req, res) => {
   if (!machine) throw fail('QR code not found in the archive.', 404);
   res.json({ message: 'QR code removed from the archive.' });
 }));
-router.post('/quotations', [body('clientId').isUUID(), body('customer').isMongoId(), body('customerType').optional().isIn(['crm', 'registered']), body('validUntil').isISO8601(), body('terms').isLength({ max: 4000 }), validate], asyncHandler(async (req, res) => {
+router.post('/quotations', [body('clientId').isUUID(), body('customer').isMongoId(), body('customerType').optional().isIn(['crm', 'registered']), body('validUntil').isISO8601(), body('terms').isLength({ max: 4000 }), body('placeOfSupply').optional().isString().trim().isLength({max:120}), validate], asyncHandler(async (req, res) => {
   const existing = await Quotation.findOne({ salesperson: req.user.id, clientId: req.body.clientId }); if (existing) { if (existing.deletedAt) throw fail('This quotation was deleted. Start a new quotation.', 409); return res.json(existing); }
   const customerType = req.body.customerType || 'crm';
   const CustomerModel = customerType === 'registered' ? Customer : SalesCustomer;
   const customer = await CustomerModel.findOne({ _id: req.body.customer, deletedAt: null }); if (!customer) throw fail('Select an existing active customer.');
   if (new Date(req.body.validUntil) < new Date()) throw fail('Validity must be in the future.');
   if (!Array.isArray(req.body.items) || !req.body.items.length || req.body.items.length > 100) throw fail('Add 1–100 products.');
+  const policy = await currentSalesPolicy();
   const lines = [];
   for (const item of req.body.items) {
     if (!mongoose.isValidObjectId(item.product)) throw fail('Invalid product.');
     const p = await Product.findOne({ _id: item.product, active: true });
     if (!p || (p.itemType !== 'service' && p.stock < item.quantity)) throw fail('Insufficient stock. Review the product master.');
-    lines.push({ product: String(p._id), itemType: p.itemType || 'product', name: p.name, make: p.make, model: p.model, specifications: p.specifications, quantity: item.quantity, unitPrice: cataloguePrice(p, item.quantity), tax: p.tax, discount: item.discount });
+    lines.push({ product: String(p._id), itemType: p.itemType || 'product', name: p.name, make: p.make, model: p.model, specifications: p.specifications, hsn:p.hsn, itemCode:p.itemCode, unit:p.unit, quantity: item.quantity, unitPrice: cataloguePrice(p, item.quantity), tax: p.tax, discount: item.discount, standardDiscount: p.standardDiscount ?? policy.standardDiscount, discountRuleUpdatedAt: p.updatedAt });
   }
   let totals; try { totals = calculate(lines); } catch (error) { throw fail(error.message); }
-  const record = await Quotation.create({ createdByRole: req.salesUser.role, number: `VR1-${randomUUID().slice(0, 8).toUpperCase()}`, clientId: req.body.clientId, salesperson: req.user.id, salespersonSnapshot: { name: req.salesUser.name, email: req.salesUser.email }, customer: customer._id, customerType, customerModel: CustomerModel.modelName, customerSnapshot: customer.toObject(), items: totals.items, totals: { ...totals, items: undefined }, validUntil: req.body.validUntil, terms: req.body.terms });
+  const record = await Quotation.create({ placeOfSupply:placeOfSupply(customer,req.body.placeOfSupply).label, approvalRequired: requiresDiscountApproval(lines, policy.standardDiscount), standardDiscount: policy.standardDiscount, discountPolicyVersion: policy.version, createdByRole: req.salesUser.role, number: `VR1-${randomUUID().slice(0, 8).toUpperCase()}`, clientId: req.body.clientId, salesperson: req.user.id, salespersonSnapshot: { name: req.salesUser.name, email: req.salesUser.email }, customer: customer._id, customerType, customerModel: CustomerModel.modelName, customerSnapshot: customer.toObject(), items: totals.items, totals: { ...totals, items: undefined }, validUntil: req.body.validUntil, terms: req.body.terms });
   await audit(req, 'quotation', record, 'create'); res.status(201).json(record);
 }));
 router.delete('/quotations/:id', admin, id, [body('version').isInt({ min: 1 }), validate], asyncHandler(async (req, res) => {
@@ -291,12 +337,13 @@ async function createQuotationOrder(req, approve = false) {
     order = await SalesOrder.findOne({ quotation: quote._id }).session(session); if (order) return;
     if ((approve ? !['Draft', 'Sent', 'Accepted'].includes(quote.status) : quote.status !== 'Accepted') || new Date(quote.validUntil) < new Date()) throw fail('Only an active, unexpired quotation can be approved and ordered.', 409);
     const beforeApproval = quote.toObject();
-    const newlyApproved = approve && !quote.approvedBy;
-    if (approve) { quote.approvedBy = quote.approvedBy || req.user.id; quote.status = 'Accepted'; }
+    quote.approvalRequired = quote.approvalRequired || requiresDiscountApproval(quote.items, quote.standardDiscount || 0);
+    const newlyApproved = approve && quote.approvalRequired && !quote.approvedBy;
+    if (approve) { if (quote.approvalRequired) quote.approvedBy = quote.approvedBy || req.user.id; quote.status = 'Accepted'; }
     const CustomerModel = quote.customerType === 'registered' ? Customer : SalesCustomer;
     const c = await CustomerModel.findOne({ _id: quote.customer, deletedAt: null }).session(session);
     if (!c) throw fail('Customer is no longer active. Select an active customer before creating an order.');
-    if ((quote.createdByRole === 'sales' || c.grade === 'C' || quote.totals.total / 100 > c.creditLimit && c.creditDays > 0) && !quote.approvedBy) throw fail('Credit policy requires admin approval.', 403);
+    if (quote.approvalRequired && !quote.approvedBy) throw fail('Discount exceeds the standard limit and requires admin approval.', 403);
     const machines = [];
     for (const item of quote.items) {
       if (item.itemType === 'service') continue;
@@ -304,7 +351,7 @@ async function createQuotationOrder(req, approve = false) {
       if (!p) throw fail(`Insufficient stock for ${item.name}.`, 409);
       for (let i = 0; i < item.quantity; i++) {
         const machineCode = randomUUID().replaceAll('-', '').toUpperCase();
-          const qrUrl = `${config.publicUrl}/m/${machineCode}`;
+          const qrUrl = companyQrUrl();
           const qrImage = await QRCode.toDataURL(qrUrl, { width: 512, margin: 2, errorCorrectionLevel: 'H' });
           const [m] = await Machine.create([{ machineCode, qrUrl, qrImage, productType: item.name, model: item.model, ...(quote.customerType === 'registered' ? { registeredCustomer: quote.customer } : { salesCustomer: quote.customer }), salesperson: quote.salesperson, quotation: quote._id }], { session }); machines.push(m._id);
       }

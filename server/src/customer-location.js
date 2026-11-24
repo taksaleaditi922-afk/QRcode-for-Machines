@@ -68,6 +68,7 @@ export function reverseGeocode(latitude, longitude, { fetcher = fetch, minInterv
       address: data.display_name,
       city: parts.city || parts.town || parts.village || parts.municipality || parts.city_district || '',
       state: parts.state || '',
+      district: parts.state_district || parts.district || parts.county || parts.city_district || '',
       pinCode: parts.postcode || ''
     };
     reverseCache.set(key, { result, expiresAt: Date.now() + reverseCacheTtl });
