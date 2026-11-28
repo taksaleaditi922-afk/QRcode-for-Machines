@@ -1,0 +1,20 @@
+.hr-sidebar .hr-sidebar-toggle{width:100%;border:0;background:transparent;font-family:inherit;text-align:left}
+.hr-sidebar .hr-sidebar-toggle:hover{color:var(--green);background:#f5f8f6}
+.hr-sidebar .hr-sidebar-toggle.active{background:#eaf4ee}
+.hr-sidebar-children{display:grid;gap:4px;margin-left:10px;padding-left:6px;border-left:1px solid var(--line)}
+.hr-sidebar-children[hidden]{display:none}
+.hr-sidebar .nav-link:focus-visible{outline:2px solid var(--green);outline-offset:2px}
+.hr-placeholder-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.hr-placeholder-card{min-width:0;padding:18px}
+.hr-placeholder-card .panel-heading h2{margin:0}
+.hr-placeholder-card .empty-state{min-height:155px;padding:18px 8px}
+.hr-placeholder-card .empty-state span{max-width:380px;line-height:1.6}
+.hr-disabled-badge{flex-shrink:0;color:var(--muted);background:var(--canvas)}
+.hr-existing-links{display:grid;gap:10px;margin-top:18px}
+.hr-existing-links>div{display:flex;flex-wrap:wrap;gap:8px}
+.dark-mode .hr-sidebar .hr-sidebar-toggle:hover,.dark-mode .hr-sidebar .hr-sidebar-toggle.active{color:#a7d5b9;background:#243b30}
+@media(max-width:720px){.hr-placeholder-grid{grid-template-columns:minmax(0,1fr)}}
+
+.hr-existing-link{display:grid;align-content:start;gap:7px;flex:1 1 230px;max-width:360px}
+.hr-existing-link .button{justify-self:start}
+.hr-existing-link small{font-size:10px;line-height:1.6;color:var(--muted)}

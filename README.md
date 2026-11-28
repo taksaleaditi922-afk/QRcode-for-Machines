@@ -59,7 +59,7 @@ QRcode/
 
 ## Prerequisites
 
-- Node.js 18+
+- Node.js 24 LTS (see `.nvmrc`)
 - MongoDB running locally or MongoDB Atlas connection
 - npm
 
@@ -227,3 +227,23 @@ After building, optionally check mobile layouts with isolated test data (require
 ~~~sh
 node server/test/mobile-layout-audit.mjs /sales/payments /sales/nearby /engineer/customers
 ~~~
+
+
+## Production deployment (one HTTPS address)
+
+Use Node.js 24 LTS. Deploy from the repository root, keeping both workspaces and `server/assets/quotation/`.
+
+1. Install dependencies: `npm ci --include=dev` (Vite is needed during the build).
+2. Build React: `npm run build`.
+3. Set host environment variables using `.env.production.example` as the checklist. Set `NODE_ENV=production`; do not upload your local `.env` file. For a single-address deployment, leave `VITE_API_URL` unset: the browser uses `/api` and `/uploads` on the same origin.
+4. Run `npm run check:deploy`, then `npm test`. The preflight prints missing variable names without printing secret values; it does not connect to or change your database.
+5. Start with `npm start`. Express serves the built React app, API and uploads together. Direct links and refreshes such as `/hr/payroll` and `/admin/customers` load the React app; unknown `/api/...` routes keep JSON 404 responses.
+6. Configure the host's HTTPS address and health check `/api/health`. The health check returns 503 if MongoDB disconnects. Set `PUBLIC_APP_URL` and `CLIENT_URL` to the permanent HTTPS origin before generating stickers.
+
+Use MongoDB Atlas or a replica set for order conversion. Allow your host to reach MongoDB. Production does not fall back to an in-memory database or demo seed data. Real customer OTP needs MSG91 or Twilio credentials; the development verification code is never shown in production.
+
+Mount persistent storage and point `UPLOAD_DIR` and `FINANCE_RECEIPT_DIR` to separate directories on that disk. Keep these files when redeploying, with storage and database backups. An ephemeral deployment filesystem will lose photos and receipts. Hosts without persistent disks need a storage integration before handling real uploads.
+
+Keep `JWT_SECRET` and `SALES_PII_KEY` stable between deployments. Older development data may use the fallback key derived from its JWT secret; migrate that data or preserve the derived key securely before changing either secret. If migrating existing encrypted customer data, retain its existing encryption key; do not generate a replacement key without a migration. Supply secrets through the host environment, never frontend `VITE_*` variables. `ADMIN_EMAIL` and `ADMIN_PASSWORD` bootstrap the designated admin without resetting an existing password.
+
+Frontend branding variables (`VITE_COMPANY_NAME`, support email/phone) are read at build time. Backend variables are read at startup. Changing frontend variables requires a rebuild. Verify login, SMS, camera/GPS, uploads and quotation PDFs on the actual HTTPS host before sharing it with customers. No hosting account, DNS, tunnel or deployment has been created by these source changes.

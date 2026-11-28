@@ -1,3 +1,5 @@
+import { serveProductionClient } from './production-client.js';
+import { uploadDirectory } from './storage.js';
 import { CustomerVisit } from './customer-visit-model.js';
 import customerVisitRouter from './customer-visit-routes.js';
 import serviceReportRouter from './service-report-routes.js';
@@ -38,13 +40,13 @@ app.use(cors({ origin: config.clientUrl.split(',').map((url) => url.trim()), cre
 app.use(compression());
 app.post('/api/webhooks/payment', express.raw({ type: 'application/json', limit: '1mb' }), paymentWebhook);
 app.use(express.json({ limit: '1mb' }));
-app.use('/uploads', express.static(fileURLToPath(new URL('../uploads', import.meta.url)), { maxAge: '7d', immutable: true, dotfiles: 'deny' }));
+app.use('/uploads', express.static(uploadDirectory, { maxAge: '7d', immutable: true, dotfiles: 'deny' }));
 app.use((req, res, next) => {
   const start = Date.now();
   res.on('finish', () => console.info(JSON.stringify({ level: 'info', method: req.method, path: req.path, status: res.statusCode, durationMs: Date.now() - start })));
   next();
 });
-app.get('/api/health', (_req, res) => res.json({ status: 'ok', database: mongoose.connection.readyState === 1 ? 'connected' : 'disconnected' }));
+app.get('/api/health', (_req, res) => { const connected = mongoose.connection.readyState === 1; res.status(connected ? 200 : 503).json({ status: connected ? 'ok' : 'unavailable', database: connected ? 'connected' : 'disconnected' }); });
 app.use('/api', rateLimit({ windowMs: 15 * 60 * 1000, limit: 300, standardHeaders: true, legacyHeaders: false }));
 app.use('/api/auth/engineer/login', rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false }));
 app.use('/api/auth/customer/otp', rateLimit({ windowMs: 15 * 60 * 1000, limit: 5, standardHeaders: true, legacyHeaders: false }));
@@ -67,6 +69,7 @@ app.use('/api', installationAssignmentRouter);
 app.use('/api/customer-visits', customerVisitRouter);
 app.use('/api/service-reports', serviceReportRouter);
 app.use('/api', router);
+serveProductionClient(app);
 app.use((req, res) => res.status(404).json({ message: 'The requested API route was not found.' }));
 app.use((error, _req, res, _next) => {
   console.error(JSON.stringify({ level: 'error', message: error.message, name: error.name }));
@@ -74,7 +77,9 @@ app.use((error, _req, res, _next) => {
   if (error.code === 'LIMIT_UNEXPECTED_FILE') return res.status(400).json({ message: 'Upload one supported file at a time.' });
   if (error.code === 11000) return res.status(409).json({ message: 'This record already exists.' });
   if (error.name === 'ValidationError') return res.status(422).json({ message: error.message });
-  res.status(error.status || 500).json({ message: process.env.NODE_ENV === 'production' ? 'Something went wrong. Please try again.' : error.message });
+  const status = error.status || 500;
+  const clientError = status >= 400 && status < 500;
+  res.status(status).json({ message: process.env.NODE_ENV === 'production' && !clientError ? 'Something went wrong. Please try again.' : error.message });
 });
 
 await connectToDatabase();

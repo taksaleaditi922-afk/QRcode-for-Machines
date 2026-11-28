@@ -1,3 +1,7 @@
+import MobileAdminNav from './components/MobileAdminNav.jsx';
+import { Fragment } from 'react';
+import HrSidebar from './features/hr/HrSidebar.jsx';
+import HrRoutes from './features/hr/HrRoutes.jsx';
 import { Dialog, DialogTitle, DialogContent, DialogActions, Button as MuiButton } from '@mui/material';
 import CustomerVisitReport from './CustomerVisitReport.jsx';
 import ServiceReports, { ServiceReportDetails } from './ServiceReports.jsx';
@@ -76,6 +80,7 @@ export default function App() {
     <Route path="/engineer/:machineCode" element={<MachinePage engineerPortal />} />
     <Route path="/track/:ticketNumber" element={<TicketTracker />} />
     <Route path="/admin/*" element={<Dashboard />} />
+    <Route path="/hr/*" element={<Dashboard />} />
     <Route path="*" element={<NotFound />} />
   </Routes></Suspense>;
 }
@@ -686,12 +691,14 @@ function AdminApp() {
   if (user.role === 'sales') return <Navigate to="/sales/login" replace />;
   return <div className="admin-layout">
     {mobileNav && <button aria-label="Close navigation" className="nav-scrim" onClick={() => setMobileNav(false)} />}
-    <aside className={`sidebar ${mobileNav ? 'sidebar-open' : ''}`}><div className="sidebar-brand"><Brand /></div><div className="workspace-select"><span className="workspace-avatar">{brand.name[0]}</span><span><b>{brand.name}</b><small>Service operations</small></span><ChevronDown size={15} /></div>
-      <nav>{navGroups.map((group) => group.serviceOnly && !inService || group.adminOnly && user.role !== 'admin' ? null : <div className="nav-group" key={group.label}><span className="nav-label">{group.label}</span>{group.links.filter(({ to }) => (user.role !== 'sales' || to === '/admin/sales') && (user.role === 'admin' || !['/admin/expenses', '/admin/masters'].includes(to))).map(({ to, title, icon: Icon, end }) => <NavLink key={to} to={to} end={end} onClick={() => setMobileNav(false)} className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}><Icon size={17} strokeWidth={1.8} /><span>{title}</span></NavLink>)}</div>)}</nav>
+    <aside id="workspace-navigation" aria-label="Workspace navigation" role={mobileNav ? 'dialog' : undefined} aria-modal={mobileNav || undefined} className={`sidebar ${mobileNav ? 'sidebar-open' : ''}`}><div className="sidebar-brand"><Brand /><button type="button" className="icon-button mobile-drawer-close" aria-label="Close navigation" onClick={() => setMobileNav(false)}><X size={20}/></button></div><div className="workspace-select"><span className="workspace-avatar">{brand.name[0]}</span><span><b>{brand.name}</b><small>Service operations</small></span><ChevronDown size={15} /></div>
+      <nav>{navGroups.map((group) => group.serviceOnly && !inService || group.adminOnly && user.role !== 'admin' ? null : <div className="nav-group" key={group.label}><span className="nav-label">{group.label}</span>{group.links.filter(({ to }) => (user.role !== 'sales' || to === '/admin/sales') && (user.role === 'admin' || !['/admin/expenses', '/admin/masters'].includes(to))).map(({ to, title, icon: Icon, end }) => <Fragment key={to}><NavLink key={to} to={to} end={end} onClick={() => setMobileNav(false)} className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}><Icon size={17} strokeWidth={1.8} /><span>{title}</span></NavLink>{to === '/admin' && <HrSidebar role={user.role} onNavigate={() => setMobileNav(false)} />}</Fragment>)}</div>)}
+      </nav>
       <div className="sidebar-bottom"><div className="help-card"><span className="help-icon"><CircleHelp size={16} /></span><b>Need a hand?</b><small>We’re happy to help.</small>{brand.supportEmail && <a href={`mailto:${brand.supportEmail}`}>Contact support <ArrowRight size={13} /></a>}</div><button className="profile-button" onClick={logout}><span className="profile-avatar">{user.name?.[0] || 'A'}</span><span><b>{user.name}</b><small>{user.role} account</small></span><LogOut size={16} /></button></div>
     </aside>
-    <div className="admin-main"><header className="topbar"><div className="topbar-left"><button className="icon-button nav-toggle" onClick={() => setMobileNav(true)} aria-label="Open navigation"><Menu size={20} /></button><span className="breadcrumb">Workspace <span>/</span> <b><CurrentSection /></b></span></div><div className="topbar-actions"><span className="topbar-date">{new Date().toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}</span><button className="icon-button theme-toggle" aria-label="Toggle dark mode" onClick={() => setDark(!dark)}><Moon size={18} /></button>{user.role === 'admin' && <AdminClaimNotifications token={localStorage.getItem('nexus-token')} />}<span className="topbar-divider" /><button className="top-profile" onClick={logout}><span className="profile-avatar small">{user.name?.[0] || 'A'}</span><ChevronDown size={14} /></button></div></header>
-      <div className="admin-content"><Routes>
+    <div className="admin-main"><header className="topbar"><div className="topbar-left"><button className="icon-button nav-toggle" onClick={() => setMobileNav(true)} aria-label="Open navigation" aria-expanded={mobileNav} aria-controls="workspace-navigation"><Menu size={20} /></button><span className="breadcrumb">Workspace <span>/</span> <b><CurrentSection /></b></span></div><div className="topbar-actions"><span className="topbar-date">{new Date().toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}</span><button className="icon-button theme-toggle" aria-label="Toggle dark mode" onClick={() => setDark(!dark)}><Moon size={18} /></button>{user.role === 'admin' && <AdminClaimNotifications token={localStorage.getItem('nexus-token')} />}<span className="topbar-divider" /><button className="top-profile" onClick={logout}><span className="profile-avatar small">{user.name?.[0] || 'A'}</span><ChevronDown size={14} /></button></div></header>
+      <div className="admin-content">
+        {(pathname === '/hr' || pathname.startsWith('/hr/')) ? <HrRoutes role={user.role} /> : <Routes>
         <Route index element={user.role === 'sales' ? <Navigate to="/admin/sales" replace /> : <MainDashboard user={user} />} />
         <Route path="sales/*" element={user.role === 'admin' ? <SalesWorkspace user={user} /> : <Navigate to="/admin/service" replace />} />
         <Route path="masters/*" element={user.role === 'admin' ? <Masters /> : <Navigate to="/admin" replace />} />
@@ -718,7 +725,8 @@ function AdminApp() {
         <Route path="qr-codes" element={<Navigate to="/admin/service/qr-codes" replace />} />
         <Route path="team" element={<Navigate to="/admin/service/team" replace />} />
         <Route path="*" element={<NotFound />} />
-      </Routes></div>
+      </Routes>}</div>
+      <MobileAdminNav role={user.role} drawerOpen={mobileNav} onOpen={() => setMobileNav(true)} onClose={() => setMobileNav(false)} />
       <footer className="admin-footer"><span>© 2026 {brand.name}</span><span><i /> All systems operational <span className="footer-sep">·</span> v1.0.0</span></footer>
     </div>
   </div>;

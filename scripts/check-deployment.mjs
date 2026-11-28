@@ -1,0 +1,11 @@
+import dotenv from 'dotenv';
+import {fileURLToPath} from 'node:url';
+import {existsSync} from 'node:fs';
+import {deploymentIssues} from '../server/src/deployment-check.js';
+dotenv.config({path:fileURLToPath(new URL('../.env',import.meta.url))});
+const result=deploymentIssues(process.env);
+if(Number(process.versions.node.split('.')[0])!==24)result.errors.push('Use Node.js 24 LTS, as specified in .nvmrc.');
+if(!existsSync(fileURLToPath(new URL('../client/dist/index.html',import.meta.url))))result.errors.push('Run npm run build: client/dist/index.html is missing.');
+for(const error of result.errors)console.error('ERROR: '+error);
+for(const warning of result.warnings)console.warn('NOTE: '+warning);
+if(result.errors.length){console.error('Deployment preflight failed. No app or database changes were made.');process.exitCode=1;}else console.info('Deployment preflight passed. Verify MongoDB access, persistent storage and SMS delivery on the host.');

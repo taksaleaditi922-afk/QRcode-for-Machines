@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import App from './App.jsx';
 import './styles.css';
+import './responsive.css';
 
 async function startApp() {
   // Vite modules must come from the dev server, not a previous PWA cache.

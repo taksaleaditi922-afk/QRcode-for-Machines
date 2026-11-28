@@ -1,0 +1,104 @@
+/* Shared responsive layer. Desktop branding and business workflows stay unchanged. */
+.mobile-admin-nav,.mobile-drawer-close{display:none}
+.admin-main,.admin-content,.data-page,.sales-workspace,.finance-workspace,.customer-directory,.field-app-main{min-width:0}
+.table-scroll{max-width:100%;overflow:auto;overscroll-behavior-inline:contain;-webkit-overflow-scrolling:touch}
+img,video,canvas{max-width:100%}
+:where(input,select,textarea,button,a){-webkit-tap-highlight-color:transparent}
+:where(button,a,input,select,textarea):focus-visible{outline:2px solid var(--green);outline-offset:3px}
+@media(max-width:1024px){
+ .admin-layout,.admin-main{min-height:100dvh}
+ .admin-main{width:100%;margin-left:0;padding-bottom:calc(76px + env(safe-area-inset-bottom))}
+ .sidebar{z-index:1201;width:min(320px,88vw);padding:calc(18px + env(safe-area-inset-top)) 14px calc(12px + env(safe-area-inset-bottom));transform:translateX(-105%);transition:transform .2s ease;box-shadow:10px 0 35px #18332520}
+ .sidebar.sidebar-open{transform:translateX(0)}
+ .sidebar .sidebar-brand{display:flex;align-items:center;justify-content:space-between;gap:8px}
+ .mobile-drawer-close,.nav-toggle{display:grid}
+ .sidebar .nav-link{min-height:46px;font-size:13px}
+ .sidebar .nav-label{font-size:10px}
+ .sidebar .workspace-select b,.sidebar .profile-button b{font-size:12px}
+ .sidebar .help-card{display:none}
+ .sidebar .sidebar-bottom{padding-top:12px}
+ .nav-scrim{position:fixed;display:block;z-index:1200;inset:0;background:#14251d80;border:0}
+ .mobile-admin-nav{position:fixed;z-index:30;bottom:0;left:0;right:0;display:flex;justify-content:space-around;gap:3px;padding:7px max(8px,env(safe-area-inset-right)) calc(7px + env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left));background:var(--panel);border-top:1px solid var(--line);box-shadow:0 -4px 18px #173c2a09}
+ .mobile-admin-link{display:flex;flex:1;min-width:0;min-height:52px;flex-direction:column;align-items:center;justify-content:center;gap:5px;padding:5px 2px;border:0;border-radius:10px;background:transparent;color:var(--muted);font-size:11px;font-weight:600;text-decoration:none;touch-action:manipulation}
+ .mobile-admin-link.active{color:var(--green);background:var(--green-light)}
+ .topbar{height:auto;min-height:60px;flex-basis:auto;padding:calc(6px + env(safe-area-inset-top)) 14px 6px}
+ .topbar-left{flex:1;min-width:0;gap:8px}.topbar-actions{gap:8px;flex-shrink:0}
+ .topbar-date,.topbar-divider{display:none}
+ .breadcrumb{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
+ .breadcrumb>span{padding:0 3px}
+ .topbar .icon-button,.mobile-drawer-close{width:44px;height:44px;flex-shrink:0}
+ .admin-content{padding:20px 18px 24px}
+ .admin-footer{gap:8px;flex-wrap:wrap}
+ .sales-compose,.payment-columns,.finance-columns,.directory-grid,.customer-directory .directory-grid.has-selection{grid-template-columns:minmax(0,1fr)}
+ .directory-grid.has-selection .directory-list{max-height:300px;overflow:auto}
+ .biz-primary-grid,.biz-secondary-grid{grid-template-columns:minmax(0,1fr)}
+ .claim-notification-menu{width:min(390px,calc(100vw - 24px));max-height:calc(100dvh - 150px);overflow:auto}
+ .ticket-detail{z-index:1300}
+}
+@media(max-width:760px){
+ .admin-content{padding:16px 12px 22px}
+ .admin-content .button,.admin-content button:not(.MuiButtonBase-root),.public-card .button,.field-login-card .button{min-height:44px}
+ .admin-content .button,.admin-content .MuiButton-root{white-space:normal;text-align:center}
+ .admin-content :is(.field-label,.form-stack) :is(input,select,textarea),.admin-content :is(.search-box,.team-add-form,.team-member-filters,.finance-date-filter,.custom-date-range) :is(input,select),.public-card :is(input,select,textarea),.field-login :is(input,select,textarea){font-size:16px;min-height:46px;max-width:100%;min-width:0}
+ .admin-content .field-label{font-size:13px;line-height:1.5}
+ .admin-content .MuiInputBase-input,.public-card .MuiInputBase-input,.field-app-main .MuiInputBase-input{font-size:16px}
+ .admin-content .MuiButton-root{min-height:42px}
+ .admin-content .MuiTypography-h4{font-size:26px;line-height:1.25;overflow-wrap:anywhere}
+ .topbar .top-profile{min-width:44px;min-height:44px;justify-content:center}
+ .admin-content .MuiTextField-root,.admin-content .MuiFormControl-root{min-width:0;max-width:100%}
+ .panel{border-radius:12px}
+ .page-heading,.management-page-heading,.field-section-heading,.finance-heading,.directory-location-heading,.payment-page-heading,.sales-register-heading{flex-wrap:wrap;gap:12px}
+ .page-heading>div,.field-section-heading>div,.finance-heading>div{min-width:0}
+ .page-heading h1,.management-page-heading h1{font-size:24px;line-height:1.25;overflow-wrap:anywhere}
+ .page-heading p,.management-page-heading p{font-size:13px;line-height:1.6}
+ .directory-list,.directory-details,.finance-account,.sales-panel,.payment-revenue,.payment-details,.category-editor,.category-card{padding:16px}
+ .customer-party-header,.customer-party-group,.customer-party-address-grid,.directory-address-parts,.finance-form-row,.detail-edit-grid,.engineer-report-grid{grid-template-columns:minmax(0,1fr)}
+ .directory-coordinates,.customer-directory .directory-location .directory-coordinates{grid-template-columns:minmax(0,1fr)}
+ .customer-party-address-grid>.directory-address-parts{grid-column:auto}
+ .customer-party-tabs,.sales-tabs,.attendance-tabs,.finance-tabs{flex-wrap:nowrap;overflow-x:auto;max-width:100%;gap:8px;overscroll-behavior-inline:contain;padding-bottom:8px;-webkit-overflow-scrolling:touch}
+ .customer-party-tabs>button,.sales-tabs>a,.sales-tabs>button,.attendance-tabs>button,.finance-tabs>button{flex-shrink:0;white-space:nowrap}
+ .customer-party-actions{position:static;display:flex;gap:8px}.customer-party-actions>.button{flex:1 1 130px}
+ .team-add-form{display:grid;grid-template-columns:minmax(0,1fr)}
+ .team-add-form>input,.team-add-form>select,.team-add-form>.button{width:100%;font-size:16px;min-height:46px}
+ .team-member-filters{align-items:stretch}.team-member-filters>input,.team-member-filters>select{flex:1 1 100%}
+ .team-row{gap:10px}.team-row>span:nth-child(2){flex:1 1 160px;min-width:0;overflow-wrap:anywhere}
+ .team-row b{font-size:14px}.team-row small{font-size:12px}
+ .team-password-toggle{margin-left:0;font-size:12px}.team-user-password-form{padding:12px 14px}
+ .category-editor .field-label{min-width:0;flex:1 1 100%}
+ .metric-grid,.management-summary-grid,.finance-stats,.payment-metrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+ .metric-card{padding:14px}.metric-top{font-size:11px}.metric-number{font-size:25px}.metric-foot{font-size:11px;line-height:1.5;flex-wrap:wrap}
+ .module-card-grid,.category-list{grid-template-columns:minmax(0,1fr)}
+ .biz-chart-footer,.biz-chart-legend,.custom-date-range,.dashboard-filters{flex-wrap:wrap;gap:10px}
+ .biz-page-heading,.biz-card-heading{flex-wrap:wrap;gap:12px}
+ .biz-pipeline>div{grid-template-columns:80px minmax(0,1fr) 32px;gap:10px}
+ .table-scroll{border-radius:8px}.table-scroll th{font-size:11px}.table-scroll td{font-size:12px;line-height:1.5}
+ .table-scroll table{min-width:640px}
+ .data-toolbar,.toolbar-actions{gap:10px;flex-wrap:wrap}.search-box{min-width:0;min-height:46px}
+ .pagination{gap:12px;flex-wrap:wrap}.pagination>div{gap:8px}.pagination>span{font-size:12px}
+ .ticket-detail{padding:0;place-items:stretch}
+ .ticket-detail-card{width:100%;max-width:100%;height:100dvh;max-height:100dvh;border-radius:0;padding:calc(18px + env(safe-area-inset-top)) 16px calc(24px + env(safe-area-inset-bottom));overflow-y:auto;overscroll-behavior:contain}
+ .ticket-detail-summary{grid-template-columns:minmax(0,1fr)}
+ .ticket-detail-actions{position:sticky;bottom:0;gap:8px;padding:12px 0;background:var(--panel);border-top:1px solid var(--line)}
+ .ticket-detail-actions>.button{flex:1;min-height:46px}
+ .MuiDialog-root .MuiDialog-paper{max-width:calc(100% - 20px);max-height:calc(100dvh - 24px);margin:12px 10px}
+ .MuiDialog-root .MuiDialogTitle-root{font-size:20px}.MuiDialog-root .MuiDialogActions-root{flex-wrap:wrap;padding:12px 16px;gap:6px}
+ .MuiDialog-root .MuiButton-root{min-height:44px}.MuiDialog-root .MuiInputBase-input{font-size:16px}
+ .attendance-modal,.finance-dialog-backdrop{padding:10px}.attendance-modal>.panel{max-width:100%;max-height:calc(100dvh - 20px);overflow:auto}
+ .claim-notification-menu{position:fixed;top:calc(68px + env(safe-area-inset-top));right:12px;left:12px;width:auto}
+ .toast{bottom:calc(86px + env(safe-area-inset-bottom));left:12px;right:12px;max-width:none;font-size:13px;line-height:1.5;flex-wrap:wrap}
+ .staff-shell .staff-main{padding-bottom:calc(100px + env(safe-area-inset-bottom))}
+ .staff-shell .staff-bottom-nav{gap:3px;padding-inline:6px;overflow-x:auto;overscroll-behavior-inline:contain;grid-template-columns:repeat(6,minmax(60px,1fr))!important;justify-content:start;border-radius:16px 16px 0 0}
+ .staff-shell .staff-nav-item{min-width:60px;min-height:55px}.staff-shell .staff-nav-item>span{width:44px}.staff-shell .staff-nav-item b{font-size:10px;white-space:normal;text-align:center;line-height:1.25}
+ .staff-shell .staff-header-inner{min-height:64px;padding:10px 12px}.staff-shell .staff-brand b{font-size:13px;white-space:normal}.staff-shell .staff-brand small{font-size:8px;letter-spacing:1px}
+ .field-login,.login-side{min-height:100dvh}.public-card{max-width:100%}
+ .public-footer{padding-bottom:calc(16px + env(safe-area-inset-bottom))}
+ input,textarea,select{scroll-margin-block:90px}
+}
+@media(max-width:360px){
+ .topbar .breadcrumb{max-width:145px}.topbar-actions{gap:4px}.topbar .top-profile>svg{display:none}
+ .finance-stats,.payment-customer-summary,.management-summary-grid{grid-template-columns:minmax(0,1fr)}
+ .metric-grid{gap:8px}.metric-top{font-size:10px}.metric-number{font-size:22px}
+ .staff-shell .staff-avatar{display:none}.staff-shell .staff-brand b{font-size:12px}
+}
+@media(prefers-reduced-motion:reduce){.sidebar,.biz-trend-bars i{transition:none!important}}
+@media print{.mobile-admin-nav,.mobile-drawer-close{display:none!important}.admin-main{padding-bottom:0}}

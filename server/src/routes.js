@@ -1,3 +1,4 @@
+import { uploadDirectory } from './storage.js';
 import { companyQrUrl, companyIdentities } from './company-routes.js';
 import { matchesPhone, matchesPhoneHash } from './customer-identity.js';
 import { SalesCustomer, SalesOrder, Quotation } from './sales-models.js';
@@ -85,7 +86,7 @@ function dashboardDateKeys(from, to) {
   return { bucket, keys, start: first, end: new Date(last.getTime() + 24 * 60 * 60 * 1000) };
 }
 const checklistDefaults = ['Machine mounted securely', 'Electrical connections checked', 'Safety guards verified', 'Test run completed'];
-const uploadDir = join(dirname(fileURLToPath(import.meta.url)), '../uploads');
+const uploadDir = uploadDirectory;
 mkdirSync(uploadDir, { recursive: true });
 const imageExtensions = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp' };
 const imageUpload = multer({
