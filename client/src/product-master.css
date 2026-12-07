@@ -2,6 +2,13 @@
 
 .pm-fields .pm-price-input>input{flex:1 1 0;width:0;min-width:70px}.pm-fields .pm-price-input>select{flex:0 0 118px;width:118px;max-width:118px}.pm-fields .pm-price-input>.button{flex:0 0 auto;width:auto}
 
+.pm-fields .pm-code-input{display:flex;align-items:stretch;min-width:0;border-radius:10px;overflow:hidden;background:#fff;box-shadow:0 1px 2px #172b3a0a;transition:box-shadow .15s ease}
+.pm-fields .pm-code-input:focus-within{box-shadow:0 0 0 3px #075ca614}
+.pm-fields .pm-code-input>input{flex:1 1 0;width:0;min-width:0;border-radius:10px 0 0 10px}
+.pm-fields .pm-code-input>.button{flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:43px;padding:0 14px;border:1px solid #dfe3e7;border-left:0;border-radius:0 10px 10px 0;color:#075ca6;background:#f3f8fc;font-size:12px;font-weight:700;white-space:nowrap;transition:background .15s ease,color .15s ease}
+.pm-fields .pm-code-input>.button:hover:not(:disabled){color:#fff;background:#075ca6}
+@media(max-width:650px){.pm-fields .pm-code-input>.button{padding:0 11px}}
+
 
 #pm-pricing { container-type: inline-size; }
 .pm-pricing-cards { display: grid; gap: 14px; padding: 18px 0 8px; }
