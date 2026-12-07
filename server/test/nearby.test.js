@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import express from 'express';
 import mongoose from 'mongoose';
 import jwt from 'jsonwebtoken';
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import { createMySqlFixture } from './mysql-fixture.js';
+import { connectMySql, disconnectMySql } from '../src/mysql-database.js';
 import router, { nearbyQuery } from '../src/nearby-routes.js';
 import { point, geocode, reverseGeocode } from '../src/customer-location.js';
 import { Customer, User, Engineer, Machine } from '../src/models.js';
@@ -39,9 +40,9 @@ test('coordinates, query bounds and geocoder failures', async () => {
 });
 
 test('nearby uses both geo indexes, decrypts CRM, orders by distance, excludes deleted and enforces RBAC', { timeout: 120000 }, async () => {
-  const mongo = await MongoMemoryServer.create(); let server;
+  const database = await createMySqlFixture(); let server;
   try {
-    await mongoose.connect(mongo.getUri()); await Promise.all([Customer.init(), SalesCustomer.init()]);
+    await connectMySql(database.uri); await Promise.all([Customer.init(), SalesCustomer.init()]);
     const sales = await User.create({ name: 'Sales', email: 'nearby@test.invalid', passwordHash: 'fixture', role: 'sales' });
     const service = await User.create({ name: 'Service', email: 'nearby-service@test.invalid', passwordHash: 'fixture', role: 'service' });
     const engineer = await Engineer.create({ name: 'Engineer', mobile: '9000000011' });
@@ -103,5 +104,5 @@ test('nearby uses both geo indexes, decrypts CRM, orders by distance, excludes d
     }
     const creationHistory = await api(admin, '/field/customers/crm/' + added.data._id + '/history'); assert.equal(creationHistory.data.items[0].actorName, sales.name); assert.equal(creationHistory.data.items[0].changes.name.after, newCustomer.name);
     engineer.active = false; await engineer.save(); assert.equal((await call({ id: engineer.id, role: 'engineer' })).status, 403);
-  } finally { if (server) await new Promise(r => server.close(r)); await mongoose.disconnect(); await mongo.stop(); }
+  } finally { if (server) await new Promise(r => server.close(r)); await disconnectMySql(); await database.stop(); }
 });

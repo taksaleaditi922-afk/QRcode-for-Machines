@@ -1,10 +1,10 @@
-﻿import test from 'node:test';
+import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
-import mongoose from 'mongoose';
 import jwt from 'jsonwebtoken';
 import { randomUUID } from 'node:crypto';
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import { createMySqlFixture } from './mysql-fixture.js';
+import { connectMySql, disconnectMySql } from '../src/mysql-database.js';
 import router from '../src/qr/qr-routes.js';
 import { QrCode } from '../src/qr/qr-model.js';
 import { User, Engineer } from '../src/models.js';
@@ -17,9 +17,9 @@ test('QR GPS validation rejects missing, impossible, future and stale captures',
   for(const changes of [{gps:undefined},{gps:{...gps(),latitude:91}},{gps:{...gps(),longitude:-181}},{gps:{...gps(),capturedAt:new Date(Date.now()-8*86400000).toISOString()}},{gps:{...gps(),capturedAt:new Date(Date.now()+3600000).toISOString()}}]) assert.throws(()=>parse(linkSchema,{...data,...changes}));
 });
 test('retired QR batches and retained legacy linking, replay, concurrency and RBAC', { timeout:120000 }, async()=>{
- const mongo=await MongoMemoryServer.create();let server;
+ const database=await createMySqlFixture();let server;
  try{
-  await mongoose.connect(mongo.getUri());await QrCode.init();
+  await connectMySql(database.uri);await QrCode.init();
   const admin=await User.create({name:'QR Admin',email:'qradmin@test.invalid',role:'admin',passwordHash:'fixture'});
   const sales=await User.create({name:'QR Sales',email:'qrsales@test.invalid',role:'sales',passwordHash:'fixture'});
   const service=await User.create({name:'QR Service',email:'qrservice@test.invalid',role:'service',passwordHash:'fixture'});
@@ -58,5 +58,5 @@ test('retired QR batches and retained legacy linking, replay, concurrency and RB
   assert.equal((await call(engineer,'/customer?customerType=crm&customerId='+c1.id)).data.qr.code,assignedC2.code);
   await Engineer.updateOne({_id:e1.id},{active:false});assert.equal((await call(engineer,'/'+a)).status,403);
   await User.updateOne({_id:admin.id},{role:'sales'});assert.equal((await call(admin,'/batches','POST',{quantity:1})).status,403);
- }finally{if(server)await new Promise(r=>server.close(r));await mongoose.disconnect();await mongo.stop();}
+ }finally{if(server)await new Promise(r=>server.close(r));await disconnectMySql();await database.stop();}
 });

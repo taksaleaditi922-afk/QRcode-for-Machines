@@ -11,7 +11,7 @@ export async function serviceTicketSession(user, preferredMachine) {
     const { machine, customer } = await verifiedMachineSession(user);
     return { machine, customer, customerType: 'registered', products: await ownedServiceProducts(machine, customer, user) };
   }
-  if (user.role !== 'qr-customer' || user.identityVerified !== 'otp' || !['crm', 'registered'].includes(user.customerType)) throw Object.assign(new Error('Verify your customer identity before requesting service.'), { status: 401 });
+  if (user.role !== 'qr-customer' || !['otp', 'phone-match'].includes(user.identityVerified) || !['crm', 'registered'].includes(user.customerType)) throw Object.assign(new Error('Verify your customer identity before requesting service.'), { status: 401 });
   const qr = await QrCode.findOne({ code: user.code, status: 'assigned', version: user.assignmentVersion, customerId: user.customerId, customerType: user.customerType });
   const customer = qr && await (user.customerType === 'crm' ? SalesCustomer : Customer).findOne({ _id: user.customerId, deletedAt: null });
   if (!customer || !await customerPhoneHashValid(customer, user.customerType, user.phoneHash)) throw Object.assign(new Error('This QR assignment or customer verification changed. Verify again.'), { status: 403 });

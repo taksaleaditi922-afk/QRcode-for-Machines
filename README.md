@@ -29,7 +29,7 @@ For local phone testing, set `PUBLIC_APP_URL` to the computer's Wi-Fi address (f
 
 - Frontend: React + Vite + custom responsive CSS + React Router
 - Backend: Node.js + Express.js + Mongoose + JWT
-- Database: MongoDB
+- Database: MySQL
 - Excel: ExcelJS
 - QR generation: qrcode
 - Notifications: nodemailer + provider abstraction
@@ -60,7 +60,7 @@ QRcode/
 ## Prerequisites
 
 - Node.js 24 LTS (see `.nvmrc`)
-- MongoDB running locally or MongoDB Atlas connection
+- A local or hosted MySQL database
 - npm
 
 ## Environment Setup
@@ -73,7 +73,7 @@ Example values:
 NODE_ENV=development
 COMPANY_NAME=Ve R Mobility Solutions
 PORT=4001
-MONGODB_URI=mongodb://127.0.0.1:27017/qr-machine-care
+MYSQL_DATABASE_URL=mysql://ver_app:your-password@127.0.0.1:3306/ve_r
 JWT_SECRET=replace-with-a-long-random-secret
 CLIENT_URL=http://localhost:5173
 PUBLIC_APP_URL=http://localhost:5173
@@ -129,9 +129,9 @@ npm run dev -w client
 
 ## Seed Data
 
-When no `MONGODB_URI` is configured and a local MongoDB server is unavailable, development startup uses an in-memory MongoDB and creates a sample admin, engineer, and machines automatically. This data is cleared when the app stops.
+The API stores application records in the MySQL `application_documents` table using JSON payloads. Create an empty MySQL database and set `MYSQL_DATABASE_URL` in `.env`. Startup creates the required tables and designated administrator. On this workspace's Windows setup, `powershell -ExecutionPolicy Bypass -File scripts/start-local-mysql.ps1` starts the existing local installation after a reboot.
 
-For persistent data, configure a local MongoDB service or MongoDB Atlas in `MONGODB_URI`, then run the seed script:
+To populate the configured MySQL database with development sample records, run the seed script:
 
 ```bash
 npm run seed
@@ -144,15 +144,15 @@ Opening `/` now redirects to `/login`. Normal API startup ensures one protected 
 - Email: `admin@example.com`
 - Password: `ChangeThisPassword123!`
 
-Change these values in `.env` before exposing the app to a network. The seed script requires a persistent MongoDB connection; it intentionally does not seed a temporary in-memory database that disappears on exit.
+Change these values in `.env` before exposing the app to a network. The seed script uses the database selected by `MYSQL_DATABASE_URL`.
 
 ## Production Notes
 
-- Set `JWT_SECRET`, `MONGODB_URI`, and production email credentials before deployment.
-- Configure `MONGODB_URI` to use persistent storage; in-memory mode is development-only.
+- Set `JWT_SECRET`, `MYSQL_DATABASE_URL`, and production email credentials before deployment.
+- Configure `MYSQL_DATABASE_URL` for the production MySQL instance.
 - Configure a durable upload volume or replace local disk storage with Cloudinary/S3 before deploying multiple backend instances.
 - Replace mock OTP and notification logic with actual provider services when ready.
-- Use a production MongoDB cluster and configure CORS and security headers appropriately.
+- Use a production MySQL instance and configure CORS and security headers appropriately.
 - Synchronous Excel exports are capped at 5,000 rows; narrow filters for larger datasets.
 
 ## Admin Access
@@ -172,11 +172,11 @@ Change these values in `.env` before exposing the app to a network. The seed scr
 
 - Backend: Render / Railway / AWS
 - Frontend: Vercel / Netlify
-- Database: MongoDB Atlas
+- Database: MySQL
 
 ## Important
 
-This project is a functional development implementation. Configure persistent MongoDB, secure production secrets, durable image storage, and real OTP/email providers before deploying it for live customer data.
+This project is a functional development implementation. Configure persistent MySQL, secure production secrets, durable image storage, and real OTP/email providers before deploying it for live customer data.
 
 ## Current workflows
 
@@ -202,11 +202,11 @@ Set these in the private root .env as needed:
 | RAZORPAY_WEBHOOK_SECRET | Secret shared with the Razorpay webhook configuration. |
 | FINANCE_RECEIPT_DIR | Optional override for private expense receipt storage. |
 
-Order conversion uses MongoDB transactions and requires a replica set or Atlas. Customer location uses GeoJSON coordinates in longitude/latitude order with 2dsphere indexes. Nearby search excludes customers without saved coordinates. Capture GPS or save a valid address to locate them. Camera and GPS access require HTTPS or localhost.
+Order conversion uses a MySQL transaction. Customer location uses GeoJSON coordinates in longitude/latitude order. Nearby search excludes customers without saved coordinates. Capture GPS or save a valid address to locate them. Camera and GPS access require HTTPS or localhost.
 
 For online payments, configure the public webhook URL https://YOUR_APP/api/webhooks/payment for payment.captured, order.paid and refund.processed. The backend verifies the raw-body signature, order, amount and currency. Browser checkout callbacks do not confirm revenue. Process online refunds through Razorpay; record already-completed offline refunds in the admin ledger. Live Razorpay checkout still requires credentials and webhook-delivery verification.
 
-Back up MongoDB, server/uploads and server/private-receipts (or FINANCE_RECEIPT_DIR). Private receipts require owner/admin authentication. Use durable shared storage for multiple backend instances. Offline queues and cached customer data use browser storage; clearing it removes unsynced work.
+Back up MySQL, server/uploads and server/private-receipts (or FINANCE_RECEIPT_DIR). Private receipts require owner/admin authentication. Use durable shared storage for multiple backend instances. Offline queues and cached customer data use browser storage; clearing it removes unsynced work.
 
 ## Checks
 
@@ -238,9 +238,9 @@ Use Node.js 24 LTS. Deploy from the repository root, keeping both workspaces and
 3. Set host environment variables using `.env.production.example` as the checklist. Set `NODE_ENV=production`; do not upload your local `.env` file. For a single-address deployment, leave `VITE_API_URL` unset: the browser uses `/api` and `/uploads` on the same origin.
 4. Run `npm run check:deploy`, then `npm test`. The preflight prints missing variable names without printing secret values; it does not connect to or change your database.
 5. Start with `npm start`. Express serves the built React app, API and uploads together. Direct links and refreshes such as `/hr/payroll` and `/admin/customers` load the React app; unknown `/api/...` routes keep JSON 404 responses.
-6. Configure the host's HTTPS address and health check `/api/health`. The health check returns 503 if MongoDB disconnects. Set `PUBLIC_APP_URL` and `CLIENT_URL` to the permanent HTTPS origin before generating stickers.
+6. Configure the host's HTTPS address and health check `/api/health`. The health check returns 503 if MySQL disconnects. Set `PUBLIC_APP_URL` and `CLIENT_URL` to the permanent HTTPS origin before generating stickers.
 
-Use MongoDB Atlas or a replica set for order conversion. Allow your host to reach MongoDB. Production does not fall back to an in-memory database or demo seed data. Real customer OTP needs MSG91 or Twilio credentials; the development verification code is never shown in production.
+Allow the application host to reach MySQL. Startup requires the configured MySQL database. Real customer OTP needs MSG91 or Twilio credentials; the development verification code is never shown in production.
 
 Mount persistent storage and point `UPLOAD_DIR` and `FINANCE_RECEIPT_DIR` to separate directories on that disk. Keep these files when redeploying, with storage and database backups. An ephemeral deployment filesystem will lose photos and receipts. Hosts without persistent disks need a storage integration before handling real uploads.
 

@@ -31,7 +31,7 @@ export default function EngineerNotifications({ token }) {
         setData(current => ({ ...current, unreadCount: Math.max(0, current.unreadCount - 1), items: current.items.map(row => row._id === item._id ? { ...row, readAt: new Date().toISOString() } : row) }));
       }
       setOpen(false);
-      navigate('/engineer/assignments');
+      navigate(item.type === 'service' ? '/engineer?ticket=' + encodeURIComponent(item.ticketNumber) : '/engineer/assignments');
     } catch (e) {
       setError(e.message);
     }
@@ -46,7 +46,7 @@ export default function EngineerNotifications({ token }) {
       {error && <p role="alert">{error}</p>}
       {!data.items.length && <p className="muted">No notifications yet.</p>}
       {data.items.map(item => <button type="button" className={item.readAt ? '' : 'unread'} key={item._id} onClick={() => openNotification(item)}>
-        <b>{item.title}</b><span>{item.customerName} · {item.quotationNumber}</span><small>{item.address || 'Address not provided'} · {new Date(item.createdAt).toLocaleString('en-IN')}</small><small>QR: {item.qrNumbers.join(', ')}</small>
+        <b>{item.title}</b><span>{item.customerName} · {item.ticketNumber || item.quotationNumber}</span><small>{item.address || 'Address not provided'} · {new Date(item.createdAt).toLocaleString('en-IN')}</small>
       </button>)}
     </section>}
   </div>;

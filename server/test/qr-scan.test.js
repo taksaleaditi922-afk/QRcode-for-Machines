@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
-import mongoose from 'mongoose';
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import { createMySqlFixture } from './mysql-fixture.js';
+import { connectMySql, disconnectMySql } from '../src/mysql-database.js';
 import qrRouter from '../src/qr/qr-routes.js';
 import { createScanRouter } from '../src/qr/qr-scan-routes.js';
 import legacyRouter from '../src/routes.js';
@@ -14,9 +14,9 @@ import { SalesCustomer } from '../src/sales-models.js';
 import { QrCode } from '../src/qr/qr-model.js';
 import { config } from '../src/config.js';
 test('role-aware scanning and bound OTP prevent anonymous leaks, cross-customer access and legacy token bypass', { timeout: 120000 }, async()=>{
- const mongo=await MongoMemoryServer.create();let server;const notificationEmails=config.backOfficeEmails;config.backOfficeEmails=[];
+ const database=await createMySqlFixture();let server;const notificationEmails=config.backOfficeEmails;config.backOfficeEmails=[];
  try {
-  await mongoose.connect(mongo.getUri());await QrCode.init();
+  await connectMySql(database.uri);await QrCode.init();
   const admin=await User.create({name:'Admin',email:'scanadmin@test.invalid',role:'admin',passwordHash:'fixture'});const sales=await User.create({name:'Sales',email:'scansales@test.invalid',role:'sales',passwordHash:'fixture'});
   const eng=await Engineer.create({name:'Engineer',mobile:'9000000001',active:true});const engineer={id:eng.id,role:'engineer'};
   const machine=await Machine.create({machineCode:'SCANTEST001',status:'registered',productType:'Lift',model:'HL4',serialNumber:'S1'});const otherMachine=await Machine.create({machineCode:'SCANTEST002',status:'registered',productType:'Other private machine',serialNumber:'S2'});
@@ -36,7 +36,7 @@ test('role-aware scanning and bound OTP prevent anonymous leaks, cross-customer 
   const sent=await call(null,'/scan/otp','POST',{code,mobile:customer.mobile});assert.equal(sent.status,200);assert.equal(deliveries.length,1);if(sent.data.delivery==='development')assert.match(sent.data.message,/SMS (delivery )?is not configured/);
   const verified=await call(null,'/scan/verify','POST',{code,mobile:customer.mobile,otp:'123456'});assert.equal(verified.status,200);const token=verified.data.token;
   assert.equal((await call(null,'/scan/verify','POST',{code,mobile:customer.mobile,otp:'123456'})).status,401);
-  const own=await call(token,'/scan/'+code+'/me');assert.equal(own.status,200);assert.equal(own.data.customer.name,customer.name);assert.ok(!('ownerName' in own.data.customer));assert.equal(own.data.payment.recordedInvoices.length,0);assert.ok(!('resolutionNotes' in own.data.serviceHistory[0]));
+  const own=await call(token,'/scan/'+code+'/me');assert.equal(own.status,200);assert.equal(own.data.customer.name,customer.name);assert.ok(!('ownerName' in own.data.customer));assert.equal(Object.hasOwn(own.data.payment, 'recordedInvoices'), false);assert.ok(!('resolutionNotes' in own.data.serviceHistory[0]));
   assert.equal((await call(token,'/scan/'+otherCode+'/me')).status,403);assert.equal((await call(token,'/qr/'+otherCode+'/scan')).status,403);
   const unsafeLegacy=jwt.sign({role:'machine-customer',machine:machine.id},config.jwtSecret);
   assert.equal((await call(unsafeLegacy,'/tickets/mine')).status,401);assert.equal((await call(unsafeLegacy,'/machines/lookup/'+machine.machineCode)).status,401);
@@ -64,5 +64,5 @@ test('role-aware scanning and bound OTP prevent anonymous leaks, cross-customer 
   const otherToken=concurrent.find(r=>r.status===200).data.token;await Customer.updateOne({_id:other.id},{mobile:'9000000088'});assert.equal((await call(otherToken,'/scan/'+otherCode+'/me')).status,403);
   assert.equal((await call(null,'/scan/otp','POST',{code,mobile:'9000000999'})).status,200);assert.equal((await call(null,'/scan/otp','POST',{code,mobile:'9000000999'})).status,429);
   await call(null,'/scan/verify','POST',otpBody);await call(null,'/scan/verify','POST',otpBody);assert.equal((await call(null,'/scan/verify','POST',otpBody)).status,429);
- }finally{config.backOfficeEmails=notificationEmails;if(server)await new Promise(r=>server.close(r));await mongoose.disconnect();await mongo.stop();}
+ }finally{config.backOfficeEmails=notificationEmails;if(server)await new Promise(r=>server.close(r));await disconnectMySql();await database.stop();}
 });

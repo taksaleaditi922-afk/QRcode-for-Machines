@@ -7,7 +7,7 @@
 .attendance-count { border-left: 4px solid; padding: 8px 5px; min-width: 0; }
 .attendance-count span { font-size: 12px; display: block; }
 .attendance-count strong { display: block; font-size: 20px; margin-top: 4px; }
-.attendance-count-present { border-color: #27b96c; background: #eaf8ef; color: #17633b; }
+.attendance-count-present { border-color: #2777b9; background: #eaf2f8; color: #174163; }
 .attendance-count-absent { border-color: #d92f3d; background: #fcecef; color: #a61c2e; }
 .attendance-count-half-day { border-color: #dba411; background: #fff8e5; color: #866000; }
 .attendance-count-leave { border-color: #b66cc9; background: #f9effb; color: #814192; }
@@ -17,15 +17,15 @@
 .attendance-calendar .attendance-day { display: flex; flex-direction: column; align-items: center; justify-content: center; aspect-ratio: 1; width: 100%; max-width: 42px; margin: auto; border: 0; border-radius: 7px; padding: 5px; cursor: pointer; font: inherit; box-shadow: none; transition: opacity .15s; }
 .attendance-calendar .attendance-day b { font-size: 16px; line-height: 1.15; }
 .attendance-calendar .attendance-day small { font-size: 8px; line-height: 1.1; }
-.attendance-day-present, .attendance-day-working, .attendance-day-on-break { background: #2bc773; color: #fff; }
+.attendance-day-present, .attendance-day-working, .attendance-day-on-break { background: #2b81c7; color: #fff; }
 .attendance-day-absent { background: #db303d; color: #fff; }
 .attendance-day-half-day { background: #e3b329; color: #322500; }
 .attendance-day-leave { background: #b86acd; color: #fff; }
 .attendance-day-weekly-off, .attendance-day-holiday { background: #909598; color: #fff; }
 .attendance-day-not-marked, .attendance-day-legacy { background: #e5e9ea; color: #606b70; }
 .attendance-calendar .attendance-day:disabled { opacity: .65; cursor: default; }
-.attendance-calendar .attendance-day-today { outline: 2px solid var(--green, #145c4a); outline-offset: 3px; }
-.attendance-calendar .attendance-day:focus-visible { outline: 3px solid var(--green, #145c4a); outline-offset: 3px; }
+.attendance-calendar .attendance-day-today { outline: 2px solid var(--green, #075ca6); outline-offset: 3px; }
+.attendance-calendar .attendance-day:focus-visible { outline: 3px solid var(--green, #075ca6); outline-offset: 3px; }
 .attendance-calendar .attendance-day:hover:not(:disabled) { opacity: .85; }
 .attendance-legend { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; font-size: 10px; color: var(--muted); }
 .attendance-legend span { display: inline-flex; gap: 5px; align-items: center; }
@@ -39,19 +39,19 @@
 .attendance-status-options { display: flex; flex-wrap: wrap; gap: 9px; }
 .attendance-status-chip { border: 1px solid currentColor; background: transparent; border-radius: 24px; padding: 8px 16px; font: inherit; font-size: 12px; cursor: pointer; }
 .attendance-status-chip:disabled { opacity: 1; cursor: default; }
-.attendance-status-present { color: #17804c; }
+.attendance-status-present { color: #175180; }
 .attendance-status-absent { color: #c32c3b; }
 .attendance-status-half-day { color: #977000; }
 .attendance-status-leave { color: #9450a8; }
 .attendance-status-weekly-off, .attendance-status-holiday { color: #687379; }
-.attendance-status-chip[aria-pressed=true].attendance-status-present { background: #27b96c; color: #fff; }
+.attendance-status-chip[aria-pressed=true].attendance-status-present { background: #2777b9; color: #fff; }
 .attendance-status-chip[aria-pressed=true].attendance-status-absent { background: #d92f3d; color: #fff; }
 .attendance-status-chip[aria-pressed=true].attendance-status-half-day { background: #dba411; color: #fff; }
 .attendance-status-chip[aria-pressed=true].attendance-status-leave { background: #b66cc9; color: #fff; }
 .attendance-status-chip[aria-pressed=true].attendance-status-weekly-off, .attendance-status-chip[aria-pressed=true].attendance-status-holiday { background: #8b9095; color: #fff; }
 .attendance-punch-event { display: flex; gap: 16px; align-items: start; padding: 22px 0; border-top: 1px solid var(--border, #e2e8f0); }
 .attendance-punch-event img, .attendance-photo-placeholder { width: 64px; height: 64px; border-radius: 50%; object-fit: cover; flex-shrink: 0; }
-.attendance-photo-placeholder { display: grid; place-items: center; background: var(--canvas, #eef2ef); color: var(--muted); font-size: 10px; }
+.attendance-photo-placeholder { display: grid; place-items: center; background: var(--canvas, #eef0f2); color: var(--muted); font-size: 10px; }
 .attendance-punch-event h3 { margin: 0 0 5px; }
 .attendance-punch-event h3 span { color: var(--muted); }
 .attendance-punch-event small { display: block; }
@@ -71,7 +71,7 @@
 .attendance-controls .engineer-selfie-preview { max-width: 120px; max-height: 120px; object-fit: cover; border-radius: 10px; }
 
 .attendance-camera { display: grid; justify-items: start; gap: 10px; }
-.attendance-camera video { width: 100%; max-width: 240px; max-height: 240px; border-radius: 10px; background: #10251e; object-fit: cover; transform: scaleX(-1); }
+.attendance-camera video { width: 100%; max-width: 240px; max-height: 240px; border-radius: 10px; background: #101c25; object-fit: cover; transform: scaleX(-1); }
 .attendance-camera .alert-error { width: 100%; box-sizing: border-box; }
 
 .attendance-controls .attendance-roster { padding: 0; min-width: 0; }
@@ -80,20 +80,20 @@
 .attendance-roster-heading p { margin: 0; font-size: 11px; color: var(--muted); }
 .attendance-roster-tools { display: flex; align-items: center; gap: 6px; }
 .attendance-roster-month { display: flex; align-items: center; gap: 5px; color: var(--muted); }
-.attendance-roster-month input { max-width: 150px; min-width: 0; border: 1px solid var(--border, #dfe7e2); border-radius: 6px; padding: 7px; font: inherit; font-size: 12px; color: var(--ink); background: var(--canvas, #f7faf8); }
-.attendance-roster-search { display: flex; align-items: center; gap: 8px; margin: 0 18px 12px; padding: 7px 10px; border: 1px solid var(--border, #dfe7e2); border-radius: 7px; color: var(--muted); }
+.attendance-roster-month input { max-width: 150px; min-width: 0; border: 1px solid var(--border, #dfe3e7); border-radius: 6px; padding: 7px; font: inherit; font-size: 12px; color: var(--ink); background: var(--canvas, #f7f9fa); }
+.attendance-roster-search { display: flex; align-items: center; gap: 8px; margin: 0 18px 12px; padding: 7px 10px; border: 1px solid var(--border, #dfe3e7); border-radius: 7px; color: var(--muted); }
 .attendance-roster-search input { width: 100%; min-width: 0; font: inherit; font-size: 12px; border: 0; outline: 0; background: transparent; color: var(--ink); }
-.attendance-roster-person { border-top: 1px solid var(--border, #e5ece7); }
+.attendance-roster-person { border-top: 1px solid var(--border, #e5e9ec); }
 .attendance-roster-row { display: flex; align-items: center; gap: 10px; padding: 12px 18px; }
 .attendance-roster-open { display: flex; gap: 10px; align-items: center; flex: 1; min-width: 0; border: 0; background: transparent; padding: 0; text-align: left; color: var(--ink); cursor: pointer; font: inherit; }
 .attendance-roster-open > span:last-child { min-width: 0; }
 .attendance-roster-open b { font-size: 13px; display: block; overflow-wrap: anywhere; }
 .attendance-roster-open small { display: block; font-size: 10px; color: var(--muted); margin-top: 4px; }
-.attendance-roster-avatar { width: 32px; height: 32px; flex: 0 0 32px; display: grid; place-items: center; border-radius: 9px; background: var(--canvas, #eef5f0); color: var(--green, #145c4a); font-size: 12px; font-weight: 700; }
+.attendance-roster-avatar { width: 32px; height: 32px; flex: 0 0 32px; display: grid; place-items: center; border-radius: 9px; background: var(--canvas, #eef2f5); color: var(--green, #075ca6); font-size: 12px; font-weight: 700; }
 .attendance-roster-counts { display: flex; gap: 12px; font-size: 12px; color: var(--ink); }
 .attendance-roster-counts > span { white-space: nowrap; }
 .attendance-roster-counts i { display: inline-block; width: 5px; height: 5px; border-radius: 50%; margin-right: 5px; vertical-align: middle; }
-.attendance-roster-present { background: #26a36a; }
+.attendance-roster-present { background: #266ba3; }
 .attendance-roster-absent { background: #cc4856; }
 .attendance-roster-counts small { color: var(--muted); font-size: 10px; }
 .attendance-roster-view { border: 0; background: transparent; color: var(--muted); padding: 4px; display: grid; place-items: center; cursor: pointer; }

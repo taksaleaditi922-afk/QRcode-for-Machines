@@ -1,8 +1,13 @@
+import { Link, useNavigate } from 'react-router-dom';
 import { useEffect, useState } from 'react';
 import { request } from './api.js';
+import { groupInstallationMachines } from './installation-groups.js';
 import './installation-assignment.css';
 
+export const groupEngineerAssignments = items => groupInstallationMachines(items, machine => `${machine.orderId}|${machine.customer?._id || machine.customer?.name || ''}`);
+
 export default function EngineerAssignments({ token }) {
+  const navigate = useNavigate();
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState('');
@@ -26,12 +31,16 @@ export default function EngineerAssignments({ token }) {
     return () => controller.abort();
   }, [token]);
 
-  async function start(machine) {
-    setBusy(machine._id);
+  async function openInstallation(group) {
+    const machine = group.machines.find(item => item.installationStatus === 'In progress') || group.machines.find(item => item.installationStatus === 'Assigned');
+    if (!machine) return;
+    setBusy(group.key);
     setError('');
     try {
-      await call(`/engineer/assigned-installations/${machine._id}/start`, { method: 'POST' });
-      await load();
+      if (machine.installationStatus === 'Assigned') {
+        await call(`/engineer/assigned-installations/${machine._id}/start`, { method: 'POST' });
+      }
+      navigate(`/m/${encodeURIComponent(machine.machineCode)}/engineer`);
     } catch (e) {
       setError(e.message);
     } finally {
@@ -39,17 +48,22 @@ export default function EngineerAssignments({ token }) {
     }
   }
 
+  const groups = groupEngineerAssignments(items);
   return <section className="engineer-assignments">
-    <div className="staff-welcome"><span className="eyebrow">YOUR WORK QUEUE</span><h1>My assigned installations</h1><p>Each assigned machine QR is listed separately. Open its QR to complete installation.</p></div>
+    <Link className="button button-outline button-sm" to="/engineer">My service tickets</Link>
+    <div className="staff-welcome"><span className="eyebrow">YOUR WORK QUEUE</span><h1>My assigned installations</h1><p>Your assigned machines are listed below. Start or open a machine to complete its installation.</p></div>
     {loading && <p role="status">Loading assigned installations…</p>}
     {error && <div className="alert-error" role="alert">{error}</div>}
     {!loading && !items.length && !error && <section className="panel"><p className="muted">You do not have any assigned installations right now.</p></section>}
-    {items.map(machine => <article className="panel engineer-assignment-card" key={machine._id}>
-      <header><div><span className="eyebrow">{machine.quotation?.number || machine.orderNumber}</span><h2>{machine.customer?.name || 'Customer'}</h2></div><span className="role-pill">{machine.installationStatus}</span></header>
-      <p>{machine.customer?.address || 'No address recorded'}</p>
-      <p><b>QR:</b> {machine.machineCode} · <b>Assigned:</b> {machine.assignedAt ? new Date(machine.assignedAt).toLocaleString('en-IN') : '—'}</p>
-      {machine.installationStatus === 'Assigned' && <button className="button button-outline" disabled={busy === machine._id} onClick={() => start(machine)}>{busy === machine._id ? 'Updating…' : 'Start installation'}</button>}
-      <div className="engineer-assignment-machines"><a href={`/m/${machine.machineCode}/engineer`}><img src={machine.qrImage || `/api/qr/${machine.machineCode}.png`} alt={`Machine QR ${machine.machineCode}`} /><span><b>{machine.productType || machine.model || 'Machine'}</b><small>{machine.machineCode} · {machine.status}</small></span><strong>{machine.status === 'installed' ? 'Installed' : 'Open installation'}</strong></a></div>
-    </article>)}
+    {groups.map(group => {
+      const machine = group.machines.find(item => item.installationStatus === 'In progress') || group.machines.find(item => item.installationStatus === 'Assigned');
+      const inProgress = group.machines.filter(item => item.installationStatus === 'In progress').length;
+      return <article className="panel engineer-assignment-card" key={group.key}>
+        <header><div><span className="eyebrow">{group.machines[0].quotation?.number || group.machines[0].orderNumber}</span><h2>{group.machines[0].customer?.name || 'Customer'}</h2></div><span className="role-pill">{inProgress ? `${inProgress} in progress` : 'Assigned'}</span></header>
+        <p>{group.machines[0].customer?.address || 'No address recorded'}</p>
+        <div className="engineer-assignment-product"><b>{group.productType}{group.model ? ` - ${group.model}` : ''}</b><small>{group.machines.length} {group.machines.length === 1 ? 'machine' : 'machines'}</small></div>
+        {machine && <button className="button button-outline" disabled={busy === group.key} onClick={() => openInstallation(group)}>{busy === group.key ? 'Opening…' : machine.installationStatus === 'In progress' ? 'Continue installation' : 'Start installation'}</button>}
+      </article>;
+    })}
   </section>;
 }

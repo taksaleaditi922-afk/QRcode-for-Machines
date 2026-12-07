@@ -1,0 +1,43 @@
+.service-report-sheet {
+  min-width: 0;
+  border: 1px solid #284471;
+  border-radius: 8px;
+  background: #fff;
+  color: #162439;
+  overflow: hidden;
+}
+.service-report-sheet > h2 {
+  margin: 0;
+  padding: 10px;
+  text-align: center;
+  border-bottom: 1px solid #9caab9;
+  font-size: clamp(1.25rem, 3vw, 1.65rem);
+}
+.service-report-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
+.service-report-cell { padding: 12px; border-bottom: 1px solid #c4ceda; min-width: 0; }
+.service-report-contact { display: grid; align-content: start; gap: 12px; border-right: 1px solid #c4ceda; }
+.service-report-fields { display: grid; align-items: start; gap: 12px; }
+.service-report-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.service-report-equipment { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.service-report-power { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.service-report-field { margin: 0; min-width: 0; }
+.service-report-field > input, .service-report-field > textarea { width: 100%; min-width: 0; }
+.service-report-field > :read-only:not(span) { background: #f5f8fb; }
+.service-report-value { white-space: pre-wrap; overflow-wrap: anywhere; font-weight: 400; }
+.service-report-choices { min-width: 0; display: flex; flex-wrap: wrap; gap: 8px 14px; border: 0; padding: 0; margin: 0; }
+.service-report-choices legend { padding: 0; margin-bottom: 6px; font-size: .9rem; font-weight: 650; }
+.service-report-choices label { display: inline-flex; align-items: center; gap: 6px; font-size: .88rem; }
+.service-report-choices input[type="checkbox"] { width: 17px; height: 17px; min-height: 0; margin: 0; }
+.service-report-signature { display: grid; justify-items: start; gap: 8px; min-width: 0; }
+.service-report-signature .commissioning-signature { width: 100%; }
+.service-template-stamp { max-width: 120px; max-height: 75px; object-fit: contain; }
+.service-report-disclosure[open] > summary { margin-bottom: 12px; }
+@media (max-width: 680px) {
+  .service-report-grid { grid-template-columns: 1fr; }
+  .service-report-contact { border-right: 0; }
+  .service-report-equipment, .service-report-power { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 390px) {
+  .service-report-pair, .service-report-equipment, .service-report-power { grid-template-columns: 1fr; }
+  .service-report-date-spacer { display: none; }
+}

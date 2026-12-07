@@ -2,11 +2,13 @@ const API = import.meta.env.VITE_API_URL || '';
 export async function request(path, options = {}) {
   const headers = { ...(options.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }), ...options.headers };
   const token = localStorage.getItem('nexus-token');
-  if (token && !options.headers?.Authorization) headers.Authorization = `Bearer ${token}`;
+  const usesStaffSession = Boolean(token && !options.headers?.Authorization);
+  if (usesStaffSession) headers.Authorization = `Bearer ${token}`;
   let response;
   try {
-    response = await fetch(`${API}/api${path}`, { ...options, headers, signal: options.signal || AbortSignal.timeout(15000) });
+    response = await fetch(`${API}/api${path}`, { ...options, headers, signal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000) });
   } catch (error) {
+    if (options.signal?.aborted) throw error;
     if (!navigator.onLine) throw new Error('You appear to be offline. Reconnect and try again.');
     if (error.name === 'TimeoutError') throw new Error('The connection is taking too long. Please try again.');
     throw new Error('Unable to connect. Check your connection and try again.');
@@ -16,6 +18,11 @@ export async function request(path, options = {}) {
     const target = '/m/' + data.installationRequired + '/engineer';
     if (window.location.pathname !== target) window.location.replace(target);
   }
+  if (response.status === 401 && usesStaffSession && /^\/(admin|hr)(\/|$)/.test(location.pathname) && localStorage.getItem('nexus-token') === token) {
+    localStorage.removeItem('nexus-token');
+    localStorage.removeItem('nexus-user');
+    window.location.replace('/login?expired=1');
+  }
   if (!response.ok) {
     const connectionError = [502, 503, 504].includes(response.status) || !response.headers.get('content-type')?.includes('application/json');
     const fallback = connectionError ? 'The server is temporarily unavailable. Please try again shortly.' : 'The request could not be completed. Please try again.';
@@ -24,8 +31,8 @@ export async function request(path, options = {}) {
   return data;
 }
 
-export async function downloadFile(path, fallbackName) {
-  const response = await request(path);
+export async function downloadFile(path, fallbackName, options) {
+  const response = await request(path, options);
   const blob = await response.blob();
   const disposition = response.headers.get('content-disposition') || '';
   const filename = disposition.match(/filename="?([^";]+)"?/i)?.[1] || fallbackName;

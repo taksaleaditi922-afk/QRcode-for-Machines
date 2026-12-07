@@ -4,7 +4,10 @@ import assert from 'node:assert/strict';
 import express from 'express';
 import mongoose from 'mongoose';
 import jwt from 'jsonwebtoken';
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import { createMySqlFixture } from './mysql-fixture.js';
+import { connectMySql, disconnectMySql } from '../src/mysql-database.js';
+import { accessRouter } from '../src/access-control.js';
+import { resourceRouter } from '../src/product-resources.js';
 import companyRouter from '../src/company-routes.js';
 import machineRouter, { machineValues } from '../src/machine-data-routes.js';
 import fieldRouter from '../src/field-routes.js';
@@ -28,12 +31,12 @@ test('duplicate rules ignore blank values, normalize names, and count phones as 
   assert.throws(()=>machineValues({product:new mongoose.Types.ObjectId().toString(),serialNumber:'S1',purchaseDate:'2026-02-30'}),/valid/);
 });
 test('shared QR, multi-contact access, removal revocation, duplicate review, machine mapping and discount policy', {timeout:120000},async()=>{
-  const mongo=await MongoMemoryServer.create();let server;const emails=config.backOfficeEmails;config.backOfficeEmails=[];
+  const database=await createMySqlFixture();let server;const emails=config.backOfficeEmails;config.backOfficeEmails=[];
   try {
-    await mongoose.connect(mongo.getUri());
+    await connectMySql(database.uri);
     const admin=await User.create({name:'Admin',email:'data-admin@test.invalid',passwordHash:'test',role:'admin'});
     const sales=await User.create({name:'Sales',email:'data-sales@test.invalid',passwordHash:'test',role:'sales'});
-    const app=express();app.use(express.json());app.use('/company',companyRouter);app.use('/field',machineRouter);app.use(fieldRouter);app.use('/sales',salesRouter);app.use(routes);app.use((error,_req,res,_next)=>res.status(error.status||500).json({message:error.message}));
+    const app=express();app.use(express.json());app.use('/company',companyRouter);app.use('/access-control',accessRouter);app.use('/product-resources',resourceRouter);app.use('/field',machineRouter);app.use(fieldRouter);app.use('/sales',salesRouter);app.use(routes);app.use((error,_req,res,_next)=>res.status(error.status||500).json({message:error.message}));
     server=await new Promise(resolve=>{const s=app.listen(0,'127.0.0.1',()=>resolve(s));});
     const token=user=>jwt.sign({id:user.id,role:user.role},config.jwtSecret);
     const call=async(auth,path,method='GET',body)=>{const response=await fetch(`http://127.0.0.1:${server.address().port}${path}`,{method,headers:{'Content-Type':'application/json',...(auth?{Authorization:'Bearer '+auth}:{})},...(body?{body:JSON.stringify(body)}:{})});return {status:response.status,data:await response.json()};};
@@ -50,11 +53,32 @@ test('shared QR, multi-contact access, removal revocation, duplicate review, mac
     const account=await call(operator,'/company/account');assert.equal(account.status,200,account.data.message);assert.equal(account.data.machines.length,1);
     assert.equal((await call(operator,'/tickets/products')).data.items.length,1);
     assert.equal((await call(null,'/company/account')).status,401);
-    customer.contacts=[];await customer.save();assert.equal((await call(operator,'/company/account')).data.machines.length,0);assert.equal((await call(operator,'/tickets/products')).data.items.length,0);
+    customer.contacts=[];await customer.save();assert.equal((await call(operator,'/company/account')).status,403);assert.equal((await call(operator,'/tickets/products')).status,403);
     const product=await Product.create({name:'Hydraulic lift',model:'L2',itemCode:'LIFT2',price:100,stock:5,tax:18});
+    product.packingList = ['Spare cable'];
+    product.documents = [{ type: 'User manual', name: 'Manual.pdf', file: randomUUID() + '.pdf' }, { type: 'Service/repair manual', name: 'Repair.pdf', file: randomUUID() + '.pdf' }];
+    await product.save();
+    installed.product = product._id; await installed.save();
+    const freshOperator = await call(null, '/company/access', 'POST', { mobile: '9000000001' });
+    const customerResources = await call(freshOperator.data.token, '/product-resources/' + installed.id);
+    assert.equal(customerResources.status, 200, customerResources.data.message);
+    assert.deepEqual(customerResources.data.documents.map(document => document.type), ['User manual']);
+    assert.equal(Object.hasOwn(customerResources.data, 'packingList'), false);
+    assert.equal((await call(freshOperator.data.token, '/product-resources/' + installed.id + '/files/' + product.documents[1].file)).status, 404);
+    assert.deepEqual((await call(token(sales), '/product-resources/' + product.id)).data.packingList, ['Spare cable']);
+    assert.equal((await call(token(sales), '/access-control')).status, 403);
+    const policyPath = '/access-control/policy/role/sales';
+    assert.equal((await call(token(admin), policyPath, 'PUT', { feature: 'product.packingList', mode: 'hidden' })).status, 422);
+    assert.equal((await call(token(admin), policyPath, 'PUT', { feature: 'attendance.punch', mode: 'view' })).status, 200);
+    assert.equal((await call(token(admin), policyPath)).data.permissions['attendance.punch'], 'view');
+    assert.equal(Object.hasOwn((await call(token(sales), '/sales/products')).data.items.find(item => item._id === product.id), 'packingList'), true);
+    const merged = await call(token(admin), '/sales/audit?includePermissions=true');
+    assert.equal(merged.status, 200, merged.data.message);
+    assert.ok(merged.data.items.some(item => item.change?.feature === 'attendance.punch'));
     const payload={product:product.id,serialNumber:'MAPPED-001',modelNumber:'L2-2026',purchaseDate:'2026-01-02',manufacturingDate:'2025-12-01',installationDate:'2026-01-03',coverageStatus:'AMC'};
     assert.equal((await call(token(sales),`/field/customers/crm/${customer.id}/machines`,'POST',payload)).status,403);
     const mapped=await call(token(admin),`/field/customers/crm/${customer.id}/machines`,'POST',payload);assert.equal(mapped.status,201,mapped.data.message);assert.equal(mapped.data.coverageStatus,'AMC');assert.ok(mapped.data.qrUrl.endsWith('/start'));assert.equal(mapped.data.status,'installed');
+    assert.ok((await call(token(admin), '/sales/audit?includePermissions=true')).data.items.some(item => !item.change));
     assert.equal((await call(token(admin),`/field/customers/crm/${customer.id}/machines`,'POST',payload)).status,422);
     assert.equal((await call(token(sales),'/sales/policy','PUT',{standardDiscount:10,version:0})).status,403);
     assert.equal((await call(token(admin),'/sales/policy','PUT',{standardDiscount:10,version:0})).status,200);
@@ -71,6 +95,6 @@ test('shared QR, multi-contact access, removal revocation, duplicate review, mac
     const lookup=await call(token(admin),'/field/machine-lookup?search=9000000001');assert.equal(lookup.status,200);assert.equal(lookup.data.items.length,3);
     customer.mobile='9000000003';await customer.save();
     const formerContact=jwt.sign({role:'company-customer',identityVerified:'otp',phoneHash:phoneHash('9000000001')},config.jwtSecret);
-    const revoked=await call(formerContact,'/company/account');assert.equal(revoked.status,200);assert.equal(revoked.data.machines.length,0);assert.equal(revoked.data.customers.length,0);
-  } finally {config.backOfficeEmails=emails;if(server)await new Promise(resolve=>server.close(resolve));await mongoose.disconnect();await mongo.stop();}
+    const revoked=await call(formerContact,'/company/account');assert.equal(revoked.status,403);
+  } finally {config.backOfficeEmails=emails;if(server)await new Promise(resolve=>server.close(resolve));await disconnectMySql();await database.stop();}
 });

@@ -1,6 +1,6 @@
-const CACHE = 'nexus-shell-v4';
+const CACHE = 'nexus-shell-v5';
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(['/app', '/index.html', '/manifest.webmanifest', '/app-icon.svg', '/app-icon-192.png', '/app-icon-512.png'])));
+  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(['/app', '/index.html', '/manifest.webmanifest', '/ve-r-mobility.jpg', '/app-icon-192.png', '/app-icon-512.png'])));
   self.skipWaiting();
 });
 self.addEventListener('activate', (event) => {
@@ -12,7 +12,7 @@ self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET' || url.origin !== self.location.origin) return;
   if (['/api','/uploads'].some(prefix => url.pathname === prefix || url.pathname.startsWith(prefix + '/'))) return;
   const navigation = event.request.mode === 'navigate';
-  const staticAsset = url.pathname.startsWith('/assets/') || ['/manifest.webmanifest','/app-icon.svg','/app-icon-192.png','/app-icon-512.png'].includes(url.pathname);
+  const staticAsset = url.pathname.startsWith('/assets/') || ['/manifest.webmanifest','/ve-r-mobility.jpg','/app-icon-192.png','/app-icon-512.png'].includes(url.pathname);
   // Never cache API responses, uploaded evidence, receipts or cross-origin requests.
   if (!navigation && !staticAsset) return;
   event.respondWith(fetch(event.request).then(response => {

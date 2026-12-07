@@ -1,0 +1,11 @@
+/* Capitalize interface labels without transforming form values or table data. */
+:is(h1, h2, h3, h4, h5, h6, summary, legend, th, button),
+:is(.field-label, .MuiInputLabel-root, .MuiFormLabel-root, .MuiTab-root, .MuiButton-root),
+:is(.nav-link, .staff-nav-item, .mobile-admin-link, .panel-link, .text-back, .portal-login-links a, .qr-role-logins a),
+:is(.cp-home-action strong, .cp-footer nav a, .service-report-choices label) {
+  text-transform: capitalize;
+}
+
+:is(input, textarea, select, option, code, pre) {
+  text-transform: none;
+}

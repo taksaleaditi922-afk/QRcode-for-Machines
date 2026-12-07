@@ -1,18 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
-import mongoose from 'mongoose';
 import jwt from 'jsonwebtoken';
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import { createMySqlFixture } from './mysql-fixture.js';
+import { connectMySql, disconnectMySql } from '../src/mysql-database.js';
 import router from '../src/routes.js';
 import { User, Engineer, Machine, Installation, Ticket } from '../src/models.js';
 import { SalesCustomer } from '../src/sales-models.js';
 import { config } from '../src/config.js';
 
 test('dashboard exposes accurate operational counts, active work queue and period-specific activity',{timeout:120000},async()=>{
-  const mongo=await MongoMemoryServer.create();let server;
+  const database=await createMySqlFixture();let server;
   try{
-    await mongoose.connect(mongo.getUri());
+    await connectMySql(database.uri);
     const [admin,service,sales]=await User.create(['admin','service','sales'].map(role=>({name:role,email:role+'@dashboard.invalid',role,passwordHash:'fixture'})));
     const engineer=await Engineer.create({name:'Dashboard Engineer',mobile:'9000000022'});
     const customer=await SalesCustomer.create({name:'Dashboard Workshop',mobile:'9000000021',address:'Workshop road Pune'});
@@ -29,5 +29,5 @@ test('dashboard exposes accurate operational counts, active work queue and perio
     }
     const selected=await call(admin,'/management-dashboard?from=2026-06-01&to=2026-06-30');assert.equal(selected.status,200);assert.equal(selected.data.service.tickets,5);assert.equal(selected.data.service.open,3);assert.equal(selected.data.installation.completed,1);assert.equal(selected.data.trend.reduce((sum,row)=>sum+row.tickets,0),5);assert.equal(selected.data.trend.reduce((sum,row)=>sum+row.installations,0),1);
     const empty=await call(admin,'/management-dashboard?from=2026-05-01&to=2026-05-31');assert.equal(empty.data.service.tickets,0);assert.equal(empty.data.installation.completed,0);
-  }finally{if(server)await new Promise(resolve=>server.close(resolve));await mongoose.disconnect();await mongo.stop();}
+  }finally{if(server)await new Promise(resolve=>server.close(resolve));await disconnectMySql();await database.stop();}
 });

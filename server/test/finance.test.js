@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
-import mongoose from 'mongoose';
 import jwt from 'jsonwebtoken';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve, basename } from 'node:path';
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import { createMySqlFixture } from './mysql-fixture.js';
+import { connectMySql, disconnectMySql } from '../src/mysql-database.js';
 import { config } from '../src/config.js';
 import { User, Engineer } from '../src/models.js';
 import { SalesCustomer } from '../src/sales-models.js';
@@ -20,12 +20,12 @@ test('finance money and calendar validation rejects invalid input', () => {
   const result = advanceBalance({ claims: [{ advance: 'a', status: 'Pending', approvedAmount: 900 }] }, { _id: 'a', amount: 1000, date: '2026-01-01', dueDate: '2026-01-02', returns: [] }, '2026-01-03');
   assert.equal(result.outstanding, 1000); assert.equal(result.overdue, true); assert.equal(result.pending, 1);
 });
-test('claims, private bills, approvals, advance settlement and staff revenue work atomically on standalone MongoDB', { timeout: 120000 }, async () => {
-  const mongo = await MongoMemoryServer.create(); const directory = await mkdtemp(join(tmpdir(), 'vr1-finance-test-')); process.env.FINANCE_RECEIPT_DIR = directory;
+test('claims, private bills, approvals, advance settlement and staff revenue work atomically on MySQL', { timeout: 120000 }, async () => {
+  const database = await createMySqlFixture(); const directory = await mkdtemp(join(tmpdir(), 'vr1-finance-test-')); process.env.FINANCE_RECEIPT_DIR = directory;
   let server;
   try {
     const { default: router } = await import('../src/finance-routes.js');
-    await mongoose.connect(mongo.getUri()); await FinanceAccount.init();
+    await connectMySql(database.uri); await FinanceAccount.init();
     const admin = await User.create({ name: 'Finance Admin', email: 'finance@test.invalid', passwordHash: 'test-only', role: 'admin' });
     const service = await User.create({ name: 'Service', email: 'service@test.invalid', passwordHash: 'test-only', role: 'service' });
     const sales = await User.create({ name: 'Sales', email: 'sales@test.invalid', passwordHash: 'test-only', role: 'sales' });
@@ -103,7 +103,7 @@ test('claims, private bills, approvals, advance settlement and staff revenue wor
     await Engineer.updateOne({ _id: e1.id }, { active: false }); assert.equal((await call(engineer, '/account')).status, 403);
     assert.equal((await call(sales, '/account')).status, 200);
   } finally {
-    if (server) await new Promise(resolve => server.close(resolve)); await mongoose.disconnect(); await mongo.stop();
+    if (server) await new Promise(resolve => server.close(resolve)); await disconnectMySql(); await database.stop();
     if (resolve(directory).startsWith(resolve(tmpdir()) + '\\') && basename(directory).startsWith('vr1-finance-test-')) await rm(directory, { recursive: true, force: true });
   }
 });

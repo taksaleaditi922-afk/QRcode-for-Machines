@@ -1,0 +1,50 @@
+.company-logo {
+  display: block;
+  width: clamp(112px, 20vw, 185px);
+  max-width: 100%;
+  height: auto;
+  flex-shrink: 1;
+  border-radius: 4px;
+}
+.brand-clip-definition { position: absolute; pointer-events: none; }
+.staff-shell .staff-brand > .company-logo { width: clamp(104px, 25vw, 160px); }
+.cp-brand .company-logo { width: clamp(116px, 28vw, 180px); }
+.field-login-brand .company-logo { width: 180px; margin-bottom: 8px; }
+.sidebar .sidebar-brand .company-logo { width: 172px; }
+.admin-mobile-bar .company-logo { width: 120px; }
+:focus-visible { outline: 2px solid var(--green); outline-offset: 3px; }
+@media (max-width: 480px) {
+  .public-header, .cp-header-inner { gap: 10px; }
+  .public-header .header-label { white-space: normal; text-align: right; }
+  .cp-header-inner .MuiButton-root { flex-shrink: 0; }
+}
+
+.qr-page-brand { margin-bottom: 18px; }
+.admin-mobile-logo { display: none; }
+.login-visual .visual-copy h1 { text-wrap: balance; }
+.login-visual .visual-copy > p { color: #e1ebf7; }
+.login-visual .visual-copy .eyebrow { color: #ffc17b; }
+.dark-mode .sidebar-brand .company-logo { padding: 4px; background: white; }
+@media (max-width: 1024px) {
+  .topbar .admin-mobile-logo { display: block; min-width: 0; }
+  .topbar .admin-mobile-logo .company-logo { width: clamp(92px, 23vw, 132px); }
+}
+@media (max-width: 520px) {
+  .topbar .breadcrumb { display: none; }
+}
+@media (max-width: 760px) {
+  .mobile-brand .company-logo { width: clamp(146px, 44vw, 182px); }
+  .login-side .login-card { margin-top: 88px; }
+  .login-card .field-label { font-size: 13px; }
+  .login-card .field-label input { font-size: 16px; }
+}
+.login-card .muted { font-size: 14px; }
+.login-card .portal-login-links { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-bottom: 16px; font-size: 14px; }
+.login-card .portal-login-links a { color: var(--green); font-weight: 650; }
+.login-card .portal-login-links a:hover { text-decoration: underline; }
+.login-card .field-label { font-size: 13px; }
+.login-card .field-label input { font-size: 16px; }
+.login-card .field-error:empty { display: none; }
+.login-card .button-primary { font-size: 14px; }
+.company-logo-plaque { display: grid; place-items: center; padding: 6px 9px 7px 10px; background: #fff; }
+.company-logo-plaque .company-logo { border-radius: 0; }

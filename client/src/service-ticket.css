@@ -1,7 +1,7 @@
-.service-product-picker { border: 1px solid var(--border, #dfe7e2); border-radius: 10px; padding: 12px; min-width: 0; }
+.service-product-picker { border: 1px solid var(--border, #dfe3e7); border-radius: 10px; padding: 12px; min-width: 0; }
 .service-product-picker legend { padding: 0 5px; font-size: 13px; font-weight: 700; }
 .service-product-option { display: flex; align-items: start; gap: 10px; padding: 10px 4px; cursor: pointer; }
-.service-product-option + .service-product-option { border-top: 1px solid var(--border, #dfe7e2); }
-.service-product-option input[type=checkbox] { flex: 0 0 17px; width: 17px; height: 17px; min-height: 17px; margin-top: 2px; accent-color: var(--green, #145c4a); }
+.service-product-option + .service-product-option { border-top: 1px solid var(--border, #dfe3e7); }
+.service-product-option input[type=checkbox] { flex: 0 0 17px; width: 17px; height: 17px; min-height: 17px; margin-top: 2px; accent-color: var(--green, #075ca6); }
 .service-product-option span { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
 .service-product-option small { color: var(--muted); font-size: 12px; }

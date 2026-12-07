@@ -4,6 +4,8 @@ import { SalesPolicy, currentSalesPolicy, requiresDiscountApproval } from './sal
 import { companyQrUrl } from './company-routes.js';
 import { requireDuplicateReview } from './customer-duplicates.js';
 import { resolveClassification, classificationFields } from './customer-categories.js';
+import { accessFor, auditDates, permissionAudit, requireAccess } from './access-control.js';
+import { machineWarranty } from './machine-warranty.js';
 import { productData, cataloguePrice } from './product-data.js';
 import productImport from './product-import.js';
 import { orderTransactionsAvailable, orderDatabaseMessage } from './order-support.js';
@@ -81,6 +83,7 @@ router.post('/customers', cv, asyncHandler(async (req, res) => {
   await audit(req, 'customer', record, 'create'); res.status(201).json(record);
 }));
 router.patch('/customers/:id', permit('edit'), id, cv, asyncHandler(async (req, res) => {
+  if ((await accessFor(req.user))['customer.edit'] !== 'edit') throw fail('You do not have permission to edit existing customers.', 403);
   const original = await SalesCustomer.findOne({ _id: req.params.id, deletedAt: null });
   if (!original) throw fail('Customer not found.', 404);
   const before = original.toObject();
@@ -121,15 +124,38 @@ router.post('/customers/:id/purchases', admin, id, [
     modelNumber: req.body.modelNumber?.trim(),
     manufacturingDate: req.body.manufacturingDate || undefined, installationDate: req.body.installationDate || undefined, coverageStatus: req.body.coverageStatus || 'Warranty',
     warrantyEndDate: req.body.warrantyEndDate ? new Date(req.body.warrantyEndDate) : undefined,
+    warrantyExpiryDate: machineWarranty(req.body).warrantyExpiryDate,
     createdBy: req.user.id
   });
   await customer.save();
   await audit(req, 'customer_purchase', customer, 'map_purchase', before);
-  res.status(201).json(customer);
+  res.status(201).json(purchaseWarrantyView(customer));
+}));
+
+export function purchaseWarrantyView(customer) {
+  const output = customer.toObject();
+  output.purchaseHistory = (output.purchaseHistory || []).map(purchase => ({ ...purchase, ...machineWarranty(purchase) }));
+  return output;
+}
+router.patch('/customers/:id/purchases/:purchaseId', admin, id, [
+  param('purchaseId').isMongoId(), body('purchaseDate').isISO8601({ strict: true }),
+  body('installationDate').optional({ values: 'null' }).isISO8601({ strict: true }), validate
+], asyncHandler(async (req, res) => {
+  const customer = await SalesCustomer.findOne({ _id: req.params.id, deletedAt: null });
+  const purchase = customer?.purchaseHistory.id(req.params.purchaseId);
+  if (!purchase) throw fail('Purchase not found.', 404);
+  const before = customer.toObject();
+  purchase.purchaseDate = req.body.purchaseDate;
+  purchase.installationDate = req.body.installationDate || null;
+  purchase.warrantyExpiryDate = machineWarranty(purchase).warrantyExpiryDate;
+  await customer.save();
+  await audit(req, 'customer_purchase', customer, 'update_purchase_dates', before);
+  res.json(purchaseWarrantyView(customer));
 }));
 router.get('/products', permit('view'), asyncHandler(async (req, res) => {
   const filter = { active: true }; if (req.query.search) filter.$text = { $search: String(req.query.search).slice(0, 100) };
-  res.json({ items: await Product.find(filter).limit(100).sort({ name: 1 }) });
+  const items = await Product.find(filter).limit(100).sort({ name: 1 }).lean();
+  res.json({ items });
 }));
 router.post('/products', admin, asyncHandler(async (req, res) => {
   const record = await Product.create({...productData(req.body),...await productClassification(req.body)});
@@ -145,7 +171,7 @@ router.patch('/products/:id', admin, id, asyncHandler(async (req, res) => {
   if (!record) throw fail('Product changed. Reload before editing stock or prices.', 409);
   await audit(req, 'product', record, 'edit', before); res.json(record);
 }));
-router.get('/quotations', permit('view'), asyncHandler(async (req, res) => {
+router.get('/quotations', permit('view'), requireAccess('sales.quotations'), asyncHandler(async (req, res) => {
   let filter = {};
   if (req.salesUser.role !== 'admin') { const admins = await User.find({ role: 'admin' }).distinct('_id'); filter = { $or: [{ salesperson: req.user.id }, { createdByRole: 'admin' }, { createdByRole: { $exists: false }, salesperson: { $in: admins } }] }; }
   const items = await Quotation.find({ ...filter, deletedAt: null }).sort({ createdAt: -1 }).limit(200);
@@ -245,16 +271,16 @@ router.get('/qr-archive', permit('view'), asyncHandler(async (req, res) => {
   });
   res.json({ items, page, limit, total, pages: Math.ceil(total / limit) });
 }));
-router.post('/qr-archive/:id/assign', admin, id, [body('engineer').isMongoId(), validate], asyncHandler(async (req, res) => {
+async function assignInstallationMachine(req, { machineId, orderId, archiveOnly = false }) {
   const [machine, engineer] = await Promise.all([
-    Machine.findOne({ _id: req.params.id, qrImage: { $exists: true }, qrDeletedAt: null }),
+    Machine.findOne({ _id: machineId, ...(archiveOnly ? { qrImage: { $exists: true }, qrDeletedAt: null } : {}) }),
     Engineer.findOne({ _id: req.body.engineer, active: true }).select('name mobile')
   ]);
-  if (!machine) throw fail('QR code not found in the archive.', 404);
+  if (!machine) throw fail(archiveOnly ? 'QR code not found in the archive.' : 'Machine not found.', 404);
   if (!engineer) throw fail('Choose an active engineer.');
   if (machine.status === 'installed' || machine.installationStatus === 'Installed') throw fail('Completed installations cannot be reassigned.', 409);
-  const order = await SalesOrder.findOne({ machines: machine._id }).populate('customer').populate('quotation', 'number');
-  if (!order) throw fail('This QR code is not linked to an installation order.', 409);
+  const order = await SalesOrder.findOne({ machines: machine._id, ...(orderId ? { _id: orderId } : {}) }).populate('customer').populate('quotation', 'number');
+  if (!order) throw fail('Machine is not linked to this installation order.', 404);
   const changedEngineer = String(machine.assignedEngineer || order.engineer || '') !== String(engineer._id);
   machine.assignedEngineer = engineer._id;
   machine.assignedBy = req.user.id;
@@ -277,7 +303,13 @@ router.post('/qr-archive/:id/assign', admin, id, [body('engineer').isMongoId(), 
     });
   }
   await audit(req, 'machine', machine, 'assign_engineer');
-  res.json({ machine, engineer: { _id: engineer._id, name: engineer.name, mobile: engineer.mobile } });
+  return { machine, engineer: { _id: engineer._id, name: engineer.name, mobile: engineer.mobile } };
+}
+router.post('/qr-archive/:id/assign', admin, id, [body('engineer').isMongoId(), validate], asyncHandler(async (req, res) => {
+  res.json(await assignInstallationMachine(req, { machineId: req.params.id, archiveOnly: true }));
+}));
+router.post('/orders/:id/machines/:machineId/assign', admin, id, [param('machineId').isMongoId(), body('engineer').isMongoId(), validate], asyncHandler(async (req, res) => {
+  res.json(await assignInstallationMachine(req, { machineId: req.params.machineId, orderId: req.params.id }));
 }));
 router.delete('/qr-archive/:id', admin, id, asyncHandler(async (req, res) => {
   const machine = await Machine.findOneAndUpdate(
@@ -288,7 +320,7 @@ router.delete('/qr-archive/:id', admin, id, asyncHandler(async (req, res) => {
   if (!machine) throw fail('QR code not found in the archive.', 404);
   res.json({ message: 'QR code removed from the archive.' });
 }));
-router.post('/quotations', [body('clientId').isUUID(), body('customer').isMongoId(), body('customerType').optional().isIn(['crm', 'registered']), body('validUntil').isISO8601(), body('terms').isLength({ max: 4000 }), body('placeOfSupply').optional().isString().trim().isLength({max:120}), validate], asyncHandler(async (req, res) => {
+router.post('/quotations', requireAccess('sales.quotations', 'edit'), [body('clientId').isUUID(), body('customer').isMongoId(), body('customerType').optional().isIn(['crm', 'registered']), body('validUntil').isISO8601(), body('terms').isLength({ max: 4000 }), body('placeOfSupply').optional().isString().trim().isLength({max:120}), validate], asyncHandler(async (req, res) => {
   const existing = await Quotation.findOne({ salesperson: req.user.id, clientId: req.body.clientId }); if (existing) { if (existing.deletedAt) throw fail('This quotation was deleted. Start a new quotation.', 409); return res.json(existing); }
   const customerType = req.body.customerType || 'crm';
   const CustomerModel = customerType === 'registered' ? Customer : SalesCustomer;
@@ -353,7 +385,7 @@ async function createQuotationOrder(req, approve = false) {
         const machineCode = randomUUID().replaceAll('-', '').toUpperCase();
           const qrUrl = companyQrUrl();
           const qrImage = await QRCode.toDataURL(qrUrl, { width: 512, margin: 2, errorCorrectionLevel: 'H' });
-          const [m] = await Machine.create([{ machineCode, qrUrl, qrImage, productType: item.name, model: item.model, ...(quote.customerType === 'registered' ? { registeredCustomer: quote.customer } : { salesCustomer: quote.customer }), salesperson: quote.salesperson, quotation: quote._id }], { session }); machines.push(m._id);
+          const [m] = await Machine.create([{ machineCode, qrUrl, qrImage, product: p._id, purchaseDate: new Date(), manufacturingDate: p.manufacturingDate, productType: item.name, model: item.model, ...(quote.customerType === 'registered' ? { registeredCustomer: quote.customer } : { salesCustomer: quote.customer }), salesperson: quote.salesperson, quotation: quote._id }], { session }); machines.push(m._id);
       }
     }
     [order] = await SalesOrder.create([{ number: `SO-${quote.number}`, quotation: quote._id, customer: quote.customer, customerType: quote.customerType || 'crm', customerModel: CustomerModel.modelName, salesperson: quote.salesperson, machines, status: machines.length ? 'Awaiting installation' : 'Service order created', total: quote.totals.total }], { session });
@@ -376,13 +408,8 @@ router.get('/orders', admin, asyncHandler(async (req, res) => {
     SalesOrder.find(orderScope).sort({ createdAt: -1 }).limit(200)
   ]);
   const expected = new Map(orders.map(order => [order.id, order.machines.length]));
-  await SalesOrder.populate(orders, [{ path: 'machines', select: 'machineCode status assignedEngineer installationStatus' }, { path: 'customer' }, { path: 'engineer', select: 'name mobile active' }]);
-  const items = orders
-    .filter(order => !order.machines.length || order.machines.some(machine =>
-      machine.status !== 'installed' &&
-      !(machine.assignedEngineer || order.engineer)
-    ))
-    .map(order => ({ ...order.toJSON(), missingMachineCount: expected.get(order.id) - order.machines.length }));
+  await SalesOrder.populate(orders, [{ path: 'machines', select: 'machineCode productType model serialNumber status assignedEngineer installationStatus assignedAt', populate: { path: 'assignedEngineer', select: 'name mobile active' } }, { path: 'customer' }, { path: 'quotation', select: 'number' }, { path: 'engineer', select: 'name mobile active' }]);
+  const items = orders.map(order => ({ ...order.toJSON(), missingMachineCount: expected.get(order.id) - order.machines.length }));
   res.json({ items, total });
 }));
 router.post('/orders/:id/assign', admin, id, [body('engineer').isMongoId(), validate], asyncHandler(async (req, res) => {
@@ -424,5 +451,32 @@ router.get('/roles', admin, asyncHandler(async (_req, res) => res.json({ items: 
 router.put('/roles/sales', admin, [body('permissions').isArray(), body('permissions.*').isIn(['view', 'create', 'edit', 'approve', 'export']), validate], asyncHandler(async (req, res) => {
   const role = await SalesRole.findOneAndUpdate({ name: 'sales' }, { permissions: req.body.permissions }, { upsert: true, new: true }); await audit(req, 'role', role, 'permissions'); res.json(role);
 }));
-router.get('/audit', admin, asyncHandler(async (_req, res) => res.json({ items: await SalesAudit.find().sort({ createdAt: -1 }).limit(100).populate('actor', 'name') })));
+router.get('/audit', admin, asyncHandler(async (req, res) => {
+  const { actor, action, employee, includePermissions } = req.query;
+  const filter = {};
+  if (actor) {
+    if (typeof actor !== 'string' || !mongoose.isValidObjectId(actor)) throw fail('Enter a valid audit user ID.');
+    filter.actor = actor;
+  }
+  if (action) filter.action = String(action);
+  const dates = auditDates(req.query);
+  if (Object.keys(dates).length) filter.createdAt = dates;
+  const [sales, permissions] = await Promise.all([
+    employee ? [] : SalesAudit.find(filter).sort({ createdAt: -1 }).limit(100).populate('actor', 'name'),
+    includePermissions === 'true' ? permissionAudit(req.query) : []
+  ]);
+  const items = [
+    ...sales,
+    ...permissions.map((item, index) => ({
+      _id: item._id + ':' + index,
+      createdAt: item.changes.at,
+      actor: { _id: item.changes.actor, name: item.changes.actorName },
+      entity: item.kind,
+      entityId: item.target,
+      action: item.changes.action,
+      change: { feature: item.changes.feature, before: item.changes.before, after: item.changes.after }
+    }))
+  ].sort((first, second) => new Date(second.createdAt) - new Date(first.createdAt)).slice(0, 100);
+  res.set('Cache-Control', 'private, no-store').json({ items });
+}));
 export default router;

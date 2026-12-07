@@ -1,23 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
-import mongoose from 'mongoose';
 import jwt from 'jsonwebtoken';
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import { createMySqlFixture } from './mysql-fixture.js';
+import { connectMySql, disconnectMySql } from '../src/mysql-database.js';
+import { accessRouter } from '../src/access-control.js';
 import attendanceRouter from '../src/attendance-routes.js';
 import legacyRouter from '../src/routes.js';
 import { config } from '../src/config.js';
 import { User, Engineer, EngineerAttendanceRecord as Attendance, Installation } from '../src/models.js';
-import { AttendanceRequest, AttendancePolicy } from '../src/attendance-models.js';
+import { AttendanceRequest, AttendancePolicy, AttendanceProfile } from '../src/attendance-models.js';
 import { dateKey } from '../src/attendance-domain.js';
 
 test('attendance integration: roles, punches, breaks, legacy media, corrections, leave, reports and policies', { timeout: 120000 }, async () => {
-  const mongo = await MongoMemoryServer.create(); let server;
+  const database = await createMySqlFixture(); let server;
   try {
-    await mongoose.connect(mongo.getUri()); await Attendance.init(); await AttendanceRequest.init(); await AttendancePolicy.init();
+    await connectMySql(database.uri); await Attendance.init(); await AttendanceRequest.init(); await AttendancePolicy.init();
     const [admin, sales, service] = await User.create(['admin', 'sales', 'service'].map(role => ({ name: role, email: role + '@attendance.invalid', role, passwordHash: 'test-hash' })));
     const engineer = await Engineer.create({ name: 'Engineer', mobile: '9876543210' }); engineer.role = 'engineer';
-    const app = express(); app.use(express.json()); app.use('/attendance', attendanceRouter); app.use(legacyRouter); app.use((e, _req, res, _next) => res.status(e.status || (e.code === 11000 ? 409 : 500)).json({ message: e.message }));
+    const app = express(); app.use(express.json()); app.use('/attendance', attendanceRouter); app.use('/access-control', accessRouter); app.use(legacyRouter); app.use((e, _req, res, _next) => res.status(e.status || (e.code === 11000 ? 409 : 500)).json({ message: e.message }));
     server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
     async function call(actor, path, method = 'GET', body) {
       const response = await fetch(`http://127.0.0.1:${server.address().port}${path}`, { method, headers: { 'Content-Type': 'application/json', ...(actor ? { Authorization: 'Bearer ' + jwt.sign({ id: actor.id, role: actor.role }, config.jwtSecret) } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -25,6 +26,31 @@ test('attendance integration: roles, punches, breaks, legacy media, corrections,
     }
     assert.equal((await call(null, '/attendance/context')).status, 401);
     assert.equal((await call(service, '/attendance/context')).status, 403);
+    const salesPolicy = '/access-control/policy/role/sales';
+    const employeePolicy = '/access-control/policy/user/' + sales.id;
+    await AttendanceProfile.create({ employee: sales.id, role: 'sales', department: 'Field Operations' });
+    const departmentPolicy = '/access-control/policy/department/field%20operations';
+    assert.equal((await call(admin, departmentPolicy, 'PUT', { feature: 'attendance.punch', mode: 'view' })).status, 200);
+    assert.equal((await call(sales, '/attendance/context')).body.canPunch, false);
+    assert.equal((await call(admin, employeePolicy)).body.inherited['attendance.punch'], 'view');
+    assert.equal((await call(admin, employeePolicy, 'PUT', { feature: 'attendance.punch', mode: 'edit' })).status, 200);
+    assert.equal((await call(sales, '/attendance/context')).body.canPunch, true);
+    assert.equal((await call(admin, employeePolicy, 'PUT', { feature: 'attendance.punch', mode: 'inherit' })).status, 200);
+    assert.equal((await call(admin, departmentPolicy, 'PUT', { feature: 'attendance.punch', mode: 'inherit' })).status, 200);
+    assert.equal((await call(admin, salesPolicy, 'PUT', { feature: 'attendance.punch', mode: 'view' })).status, 200);
+    assert.equal((await call(sales, '/attendance/context')).body.canPunch, false);
+    assert.equal((await call(sales, '/attendance/punch/in', 'POST', {})).status, 403);
+    assert.equal((await call(admin, employeePolicy, 'PUT', { feature: 'attendance.punch', mode: 'edit' })).status, 200);
+    assert.equal((await call(sales, '/attendance/context')).body.canPunch, true);
+    assert.equal((await call(admin, employeePolicy, 'PUT', { feature: 'attendance.requests', mode: 'hidden' })).status, 200);
+    assert.equal(Object.hasOwn((await call(sales, '/attendance/context')).body, 'requests'), false);
+    assert.equal((await call(sales, '/attendance/requests')).status, 403);
+    assert.equal((await call(sales, '/attendance/requests', 'POST', {})).status, 403);
+    assert.equal((await call(admin, employeePolicy, 'PUT', { feature: 'attendance.requests', mode: 'inherit' })).status, 200);
+    assert.equal((await call(admin, employeePolicy, 'PUT', { feature: 'attendance.page', mode: 'hidden' })).status, 200);
+    assert.equal((await call(sales, '/attendance/context')).status, 403);
+    assert.equal((await call(sales, '/attendance/records')).status, 403);
+    assert.equal((await call(admin, employeePolicy, 'PUT', { feature: 'attendance.page', mode: 'inherit' })).status, 200);
     assert.equal((await call(sales, '/attendance/settings', 'PUT', {})).status, 403);
     assert.equal((await call(sales, '/attendance/punch/out', 'POST', {})).status, 409);
     assert.equal((await call(sales, '/attendance/punch/in', 'POST', {})).status, 422);
@@ -113,5 +139,5 @@ test('attendance integration: roles, punches, breaks, legacy media, corrections,
     assert.equal((await call(admin, '/attendance/employees/sales/' + sales.id, 'DELETE')).status, 200);
     assert.ok((await User.findById(sales.id)).deletedAt); assert.equal((await call(sales, '/attendance/context')).status, 403);
     assert.equal((await call(admin, '/users')).body.items.some(p => p._id === sales.id), false);
-  } finally { if (server) await new Promise(resolve => server.close(resolve)); await mongoose.disconnect(); await mongo.stop(); }
+  } finally { if (server) await new Promise(resolve => server.close(resolve)); await disconnectMySql(); await database.stop(); }
 });

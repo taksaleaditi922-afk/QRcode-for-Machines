@@ -4,7 +4,7 @@ import { config } from './config.js';
 import { connectToDatabase, disconnectDatabase } from './db.js';
 import { Engineer, Machine, User } from './models.js';
 
-await connectToDatabase({ allowMemory: false });
+await connectToDatabase();
 const systemAdmin = await ensureSystemAdmin();
 const email = systemAdmin.email;
 await Engineer.updateOne({ mobile: '9876543210' }, { $setOnInsert: { name: 'Aarav Mehta', mobile: '9876543210', active: true } }, { upsert: true });

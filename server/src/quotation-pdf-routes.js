@@ -1,3 +1,4 @@
+import { requireAccess } from './access-control.js';
 import { Router } from 'express';
 import mongoose from 'mongoose';
 import { body, param } from 'express-validator';
@@ -21,7 +22,7 @@ router.use(['/quotations/:id/pdf','/quotation-preview'],authenticate,asyncHandle
   next();
 }));
 async function output(res,quote){const pdf=await createQuotationPdf(quote);res.set('Content-Type','application/pdf').set('Cache-Control','private, no-store').set('Content-Disposition',`inline; filename="estimate-${String(quote.number||'draft').replace(/[^A-Za-z0-9_-]/g,'')}.pdf"`).send(pdf);}
-router.get('/quotations/:id/pdf',[param('id').isMongoId(),validate],asyncHandler(async(req,res)=>{
+router.get('/quotations/:id/pdf', requireAccess('sales.quotations'), [param('id').isMongoId(),validate],asyncHandler(async(req,res)=>{
   const quote=await Quotation.findOne({_id:req.params.id,deletedAt:null,...(req.user.role==='sales'?{salesperson:req.user.id}:{})});
   if(!quote)throw fail('Quotation not found.',404);
   if(req.user.role!=='admin'&&quote.approvalRequired&&!quote.approvedBy)throw fail('Admin must approve this discount before the quotation PDF can be generated.',403);
@@ -31,7 +32,7 @@ router.get('/quotations/:id/pdf',[param('id').isMongoId(),validate],asyncHandler
   value.items=value.items.map(item=>{const product=products.find(product=>product.id===String(item.product));return {...item,hsn:item.hsn??product?.hsn,itemCode:item.itemCode??product?.itemCode,unit:item.unit??product?.unit};});
   await output(res,value);
 }));
-router.post('/quotation-preview',[body('customer').isMongoId(),body('customerType').optional().isIn(['crm','registered']),body('placeOfSupply').optional().isString().trim().isLength({max:120}),body('terms').optional().isString().isLength({max:4000}),body('items').isArray({min:1,max:100}),validate],asyncHandler(async(req,res)=>{
+router.post('/quotation-preview', requireAccess('sales.quotations', 'edit'), [body('customer').isMongoId(),body('customerType').optional().isIn(['crm','registered']),body('placeOfSupply').optional().isString().trim().isLength({max:120}),body('terms').optional().isString().isLength({max:4000}),body('items').isArray({min:1,max:100}),validate],asyncHandler(async(req,res)=>{
   const Model=req.body.customerType==='registered'?Customer:SalesCustomer;
   const customer=await Model.findOne({_id:req.body.customer,deletedAt:null});if(!customer)throw fail('Select an active customer.');
   const policy=await currentSalesPolicy(),items=[];

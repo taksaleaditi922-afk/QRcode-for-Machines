@@ -1,7 +1,7 @@
 .admin-attendance{max-width:1100px;margin:0 auto;display:grid;gap:16px}
 .admin-attendance>.management-page-heading{align-items:center}
 .admin-attendance .management-page-heading h1{margin:7px 0 5px;font:800 27px Manrope,sans-serif}
-.admin-attendance .management-page-heading p{margin:0;color:#87938c;font-size:11px;line-height:1.6}
+.admin-attendance .management-page-heading p{margin:0;color:#878e93;font-size:11px;line-height:1.6}
 .admin-attendance-summary{display:flex;align-items:center;gap:10px;padding:14px 16px;color:var(--muted);font-size:12px}
 .admin-attendance-summary svg{color:var(--green)}
 .admin-attendance-summary b{color:var(--ink)}

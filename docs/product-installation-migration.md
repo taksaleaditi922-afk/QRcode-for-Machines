@@ -1,0 +1,9 @@
+# Product resources and installation migration
+
+The schema changes are additive. Existing MongoDB records load without new fields. Deploy the API and frontend together so the engineer form supplies remarks and warranty proof when applicable.
+
+- Map each legacy machine to its catalogue product from Customers → Machines & coverage. New sales orders copy the catalogue product ID automatically. Order creation supplies the initial purchase date. Admin can correct the actual date in the machine mapping. Customer manuals and videos use this link.
+- Enter the actual purchase and installation dates on existing machine mappings or purchase-history records. Admin views calculate from available dates immediately and save the expiry on updates. Keep legacy manually entered warranty dates for historical reference. The current expiry uses purchase + 12 months or installation + 15 months, whichever comes first.
+- Product Master warranty months are catalogue information. Standard expiry follows the fixed rule above. Extended warranty captures the answer and proof and does not change the expiry because no extension duration was specified.
+- Keep the existing upload volume persistent. Protected files are stored in its `.private-resources` subdirectory and are served through authenticated APIs. Keep dotfiles denied at the reverse proxy and back up this subdirectory with the upload volume.
+- Sales → Access & audit applies to staff workflow rules in `server/src/access-control.js`. Existing role checks continue to apply. Product resources use fixed view-only access for Engineers and Salespeople. Legacy product-resource overrides are ignored and remain in audit history. Individual overrides take precedence over department policies, then existing role defaults. Departments come from attendance profiles. Staff without a department use Engineering or Sales based on their role. Individual grants remain within the employee role's allowed capabilities.

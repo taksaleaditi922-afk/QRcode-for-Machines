@@ -4,6 +4,8 @@ import { point } from './customer-location.js';
 import customerImport from './customer-import.js';
 import { customerValidators } from './customer-validation.js';
 import { deleteCustomer } from './customer-delete.js';
+import { accessFor } from './access-control.js';
+import { machineWarranty } from './machine-warranty.js';
 import { Router } from 'express';
 import { body, param, query } from 'express-validator';
 import jwt from 'jsonwebtoken';
@@ -186,10 +188,13 @@ router.get('/field/customers', asyncHandler(async (_req, res) => {
 const identity = [param('type').isIn(['crm', 'registered']), param('id').isMongoId(), validate];
 router.get('/field/customers/:type/:id', identity, asyncHandler(async(req,res)=>{
  const crm=req.params.type==='crm';const record=await (crm?SalesCustomer:Customer).findOne({_id:req.params.id,deletedAt:null}).select('-changeHistory');
- if(!record) throw fail('Customer not found.',404);res.json({...record.toJSON(),recordType:req.params.type,version:crm?record.version:record.__v||0});
+ if(!record) throw fail('Customer not found.',404);const output = record.toJSON();
+ if (crm && req.fieldUser.role === 'admin') output.purchaseHistory = (output.purchaseHistory || []).map(purchase => ({ ...purchase, ...machineWarranty(purchase) }));
+ if (crm && req.fieldUser.role !== 'admin') for (const purchase of output.purchaseHistory || []) { delete purchase.warrantyEndDate; delete purchase.warrantyExpiryDate; }
+ res.json({...output,recordType:req.params.type,version:crm?record.version:record.__v||0});
 }));
 router.patch('/field/customers/:type/:id', identity, [...customerValidators({ edit: true }), validate], asyncHandler(async (req, res) => {
-  if (!['admin', 'sales', 'engineer'].includes(req.fieldUser.role)) throw fail('Customer editing is available to admin, sales and engineers.', 403);
+  if ((await accessFor({ ...req.user, role: req.fieldUser.role }))['customer.edit'] !== 'edit') throw fail('You do not have permission to edit existing customers.', 403);
   const crm = req.params.type === 'crm'; const Model = crm ? SalesCustomer : Customer;
   const record = await Model.findOne({ _id: req.params.id, deletedAt: null }); if (!record) throw fail('Customer not found.', 404);
   const values = Object.fromEntries([...classificationFields, 'contacts', 'name', 'mobile', 'address', 'city', 'state', 'district', 'pinCode', 'ownerName', 'ownerMobile', 'managerSameAsOwner', 'managerName', 'managerMobile', ...(req.fieldUser.role === 'admin' ? ['openingBalance', 'openingBalanceDate', 'grade'] : []), ...(crm ? ['competitorBrands', 'location', ...(req.fieldUser.role === 'admin' ? ['grade', 'creditDays', 'creditLimit', 'openingBalance', 'openingBalanceDate'] : [])] : ['email', 'location'])].filter(k => req.body[k] !== undefined).map(k => [k, req.body[k]]));

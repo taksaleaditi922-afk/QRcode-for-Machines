@@ -1,3 +1,12 @@
+import { outcomeForCall, serviceReportTemplate } from './service-report-template.js';
+import { InstallationRequest } from './installation-requests.js';
+import { Product } from './sales-models.js';
+import { commissioningCertificate } from './commissioning-certificate.js';
+import { addCommissioningSheet } from './commissioning-excel.js';
+import { visibleResources, installationProof, ticketVideoUpload, storeTicketVideo, verifyTicketVideo, sendTicketVideo } from './product-resources.js';
+import { accessFor, requireAccess } from './access-control.js';
+import { installationBalance } from './installation-balance.js';
+import { machineWarranty } from './machine-warranty.js';
 import { uploadDirectory } from './storage.js';
 import { companyQrUrl, companyIdentities } from './company-routes.js';
 import { matchesPhone, matchesPhoneHash } from './customer-identity.js';
@@ -21,7 +30,7 @@ import { readFile, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
-import { Machine, Installation, Customer, Ticket, Engineer, EngineerAttendanceRecord, User } from './models.js';
+import { Machine, Installation, Customer, Ticket, Engineer, EngineerAttendanceRecord, User, EngineerNotification } from './models.js';
 import { config } from './config.js';
 import { allowRoles, asyncHandler, authenticate, pageQuery, validate } from './middleware.js';
 import { createOtpChallenge, notifyBackOffice, notifyEngineerAssignment, sendCustomerConfirmation, verifyOtpChallenge } from './services.js';
@@ -173,7 +182,7 @@ router.post('/auth/customer/verify', [body('mobile').matches(/^\+?[0-9\s-]{10,16
 router.post('/auth/customer/access/otp', (_req, res) => res.status(410).json({ message: 'Use /api/scan/otp with the QR or machine code.' }));
 router.post('/auth/customer/access/verify', (_req, res) => res.status(410).json({ message: 'Use /api/scan/verify to verify the QR owner.' }));
 router.get('/machines/lookup/:machineCode', authenticate, [param('machineCode').isAlphanumeric(), validate], asyncHandler(async (req, res) => {
-  const machine = await Machine.findOne({ machineCode: req.params.machineCode.toUpperCase() }).select('machineCode status productType model serialNumber salesCustomer registeredCustomer').lean();
+  const machine = await Machine.findOne({ machineCode: req.params.machineCode.toUpperCase() }).select('machineCode status productType model serialNumber salesCustomer registeredCustomer invoiceNumber invoiceDate installationDate coverageStatus product purchaseDate').lean();
   if (!machine) return res.status(404).json({ message: 'Machine not found.' });
   if (['machine-customer', 'machine-enrollment'].includes(req.user.role)) {
     const verified = await verifiedMachineSession(req.user, req.user.role === 'machine-enrollment');
@@ -183,13 +192,34 @@ router.get('/machines/lookup/:machineCode', authenticate, [param('machineCode').
   const customer = await Customer.findOne({ machine: machine._id, deletedAt: null }).select('name mobile address email').lean();
   let linkedCustomer = null;
   if (['admin','service','sales','engineer'].includes(req.user.role)) {
-    const linked = machine.salesCustomer ? await SalesCustomer.findOne({ _id: machine.salesCustomer, deletedAt: null }).select('name mobile address ownerName ownerMobile managerSameAsOwner managerName managerMobile') : machine.registeredCustomer ? await Customer.findOne({ _id: machine.registeredCustomer, deletedAt: null }).select('name mobile address ownerName ownerMobile managerSameAsOwner managerName managerMobile') : null;
-    if (linked) linkedCustomer = { id: linked.id, name: linked.name, mobile: linked.mobile, address: linked.address, ownerName: linked.ownerName, ownerMobile: linked.ownerMobile, managerSameAsOwner: linked.managerSameAsOwner, managerName: linked.managerName, managerMobile: linked.managerMobile };
+    const linked = machine.salesCustomer ? await SalesCustomer.findOne({ _id: machine.salesCustomer, deletedAt: null }).select('name mobile address ownerName ownerMobile managerSameAsOwner managerName managerMobile location state district city pinCode') : machine.registeredCustomer ? await Customer.findOne({ _id: machine.registeredCustomer, deletedAt: null }).select('name mobile address ownerName ownerMobile managerSameAsOwner managerName managerMobile location state district city pinCode') : null;
+    if (linked) linkedCustomer = { id: linked.id, name: linked.name, mobile: linked.mobile, address: linked.address, ownerName: linked.ownerName, ownerMobile: linked.ownerMobile, managerSameAsOwner: linked.managerSameAsOwner, managerName: linked.managerName, managerMobile: linked.managerMobile, location: linked.location, state: linked.state, district: linked.district, city: linked.city, pinCode: linked.pinCode };
   }
+  machine.installationDate ||= installation?.installationDate;
+  if (req.user.role === 'admin') Object.assign(machine, machineWarranty(machine));
+  if (req.user.role === 'engineer' && machine.status === 'generated') {
+    const assignment = await Machine.findById(machine._id).select('assignedEngineer installationRequest').lean();
+    const order = assignment?.assignedEngineer ? null : await SalesOrder.findOne({ machines: machine._id }).select('engineer').lean();
+    const assignee = assignment?.assignedEngineer || order?.engineer;
+    if (assignee && String(assignee) !== String(req.user.id)) return res.status(403).json({ message: 'This installation is assigned to another engineer.' });
+    if (!linkedCustomer && assignment?.installationRequest) {
+      const record = await InstallationRequest.findById(assignment.installationRequest).select('customerName mobile address location').lean();
+      if (record) linkedCustomer = { name: record.customerName, mobile: record.mobile, address: record.address, location: record.location };
+    }
+    const access = await accessFor(req.user);
+    machine.canSubmitInstallation = access['installation.submit'] === 'edit';
+    machine.certificateRequired = Boolean(assignee);
+    machine.installingEngineerName = req.user.name;
+    const resources = visibleResources(machine.product && await Product.findById(machine.product).lean());
+    for (const key of ['preInstallationChecklist', 'packingList']) if (resources[key] !== undefined) machine[key] = resources[key];
+    if (access['installation.balance'] !== 'hidden') machine.pendingBalance = await installationBalance(machine, customer);
+  }
+  delete machine.product;
   delete machine.salesCustomer; delete machine.registeredCustomer;
-  res.set('Cache-Control', 'private, no-store'); res.json({ machine, installation, customer, ...(linkedCustomer ? { linkedCustomer } : {}), ...(['admin','service','sales','engineer'].includes(req.user.role) && customer ? { details: await customerDetails('registered', customer._id, true) } : {}) });
+  res.set('Cache-Control', 'private, no-store'); res.json({ machine, installation, customer, ...(linkedCustomer ? { linkedCustomer } : {}), ...(['admin','service','sales'].includes(req.user.role) && customer ? { details: await customerDetails('registered', customer._id, true, req.user.role === 'service' || (await accessFor(req.user))['finance.revenue'] !== 'hidden') } : {}) });
 }));
 router.post('/engineer/installation/start', authenticate, allowRoles('engineer'), [body('machineCode').isAlphanumeric().isLength({ max: 128 }), validate], asyncHandler(async (req, res) => {
+  if ((await accessFor(req.user))['installation.submit'] !== 'edit') return res.status(403).json({ message: 'Installation submission is disabled for this account.' });
   const code = req.body.machineCode.toUpperCase();
   const machine = await Machine.findOne({ machineCode: code });
   if (!machine) return res.status(404).json({ message: 'Machine not found.' });
@@ -255,8 +285,8 @@ router.post('/installations', authenticate, allowRoles('admin', 'service', 'engi
   body('photos').isArray({ min: 1 }),
   body('photos.*.url').isString().notEmpty(),
   body('reportType').isIn(['Installation', 'Service']),
-  body('trainingRecipientName').trim().notEmpty().isLength({ max: 120 }),
-  body('trainingRecipientMobile').matches(/^\+?[0-9\s-]{10,16}$/),
+  body('trainingRecipientName').if((_value, { req }) => req.body.certificate?.trainingGiven !== 'no').trim().notEmpty().isLength({ max: 120 }),
+  body('trainingRecipientMobile').if((_value, { req }) => req.body.certificate?.trainingGiven !== 'no').matches(/^\+?[0-9\s-]{10,16}$/),
   body('managerName').trim().notEmpty().isLength({ max: 120 }),
   body('managerMobile').matches(/^\+?[0-9\s-]{10,16}$/),
   body('ownerName').trim().notEmpty().isLength({ max: 120 }),
@@ -269,14 +299,19 @@ router.post('/installations', authenticate, allowRoles('admin', 'service', 'engi
   body('pinCode').trim().matches(/^[A-Za-z0-9 -]{3,12}$/),
   body('location.latitude').isFloat({ min: -90, max: 90 }),
   body('location.longitude').isFloat({ min: -180, max: 180 }),
+  body('invoiceNumber').optional().isString().trim().isLength({ max: 100 }),
+  body('invoiceDate').optional({ values: 'falsy' }).isISO8601({ strict: true }),
   body('installationPhoto.filename').isString().matches(/^[a-f0-9]{32}\.(jpg|png|webp)$/),
   body('installationPhoto.url').isString().matches(/^\/uploads\/[a-f0-9]{32}\.(jpg|png|webp)$/),
-  body('attendancePhoto.filename').isString().matches(/^[a-f0-9]{32}\.(jpg|png|webp)$/),
-  body('attendancePhoto.url').isString().matches(/^\/uploads\/[a-f0-9]{32}\.(jpg|png|webp)$/),
+  body('attendancePhoto.filename').if(body('attendancePhoto').exists()).isString().matches(/^[a-f0-9]{32}\.(jpg|png|webp)$/),
+  body('attendancePhoto.url').if(body('attendancePhoto').exists()).isString().matches(/^\/uploads\/[a-f0-9]{32}\.(jpg|png|webp)$/),
   body('invoiceCopy.filename').optional().isString().matches(/^[a-f0-9]{32}\.pdf$/),
   body('invoiceCopy.url').optional().isString().matches(/^\/uploads\/[a-f0-9]{32}\.pdf$/),
-  body('engineerRemark').optional({ values: 'falsy' }).isString().isLength({ max: 2000 }),
-  body('reportText').trim().notEmpty().isLength({ max: 5000 }),
+  body('engineerRemark').if((_value, { req }) => req.user.role === 'engineer' || Boolean(req.body.engineerRemark)).isString().withMessage('Enter installation remarks.').bail().trim().notEmpty().withMessage('Enter installation remarks.').isLength({ max: 2000 }),
+  body('installationDate').optional().isISO8601({ strict: true }),
+  body('extendedWarranty').if((_value, { req }) => req.user.role === 'engineer' || req.body.extendedWarranty !== undefined).custom(value => typeof value === 'boolean').withMessage('Choose Yes or No for extended warranty.'),
+  body('customerRemark').optional().isString().trim().isLength({ max: 2000 }),
+  body('reportText').optional({ values: 'falsy' }).isString().trim().isLength({ max: 5000 }),
   validate
 ], asyncHandler(async (req, res) => {
   const machine = await Machine.findOne({ machineCode: req.body.machineCode.toUpperCase() });
@@ -287,18 +322,30 @@ router.post('/installations', authenticate, allowRoles('admin', 'service', 'engi
   if (req.user.role === 'engineer' && assignedEngineer && String(assignedEngineer) !== String(req.user.id)) return res.status(403).json({ message: 'This installation is assigned to another engineer.' });
   const linkedCustomer = machine.salesCustomer ? await SalesCustomer.findOne({ _id: machine.salesCustomer, deletedAt: null }) : machine.registeredCustomer ? await Customer.findOne({ _id: machine.registeredCustomer, deletedAt: null }) : null;
   if ((machine.salesCustomer || machine.registeredCustomer) && !linkedCustomer) return res.status(409).json({ message: 'The customer linked to this order is no longer active. Contact admin.' });
+  const engineerSubmission = req.user.role === 'engineer';
+  if (engineerSubmission && (await accessFor(req.user))['installation.submit'] !== 'edit') return res.status(403).json({ message: 'Installation submission is disabled for this account.' });
+  const certificateRequired = engineerSubmission && Boolean(assignedEngineer);
+  const certificate = certificateRequired || req.body.certificate !== undefined ? commissioningCertificate(req.body.certificate) : null;
   const installation = await Installation.create({
     machine: machine._id, engineer: req.user.role === 'engineer' ? req.user.id : undefined, engineerName: req.user.name,
     installationDate: req.body.installationDate || new Date(), siteAddress: req.body.siteAddress, location: req.body.location,
     customerName: linkedCustomer?.name || req.body.customerName, customerMobile: (linkedCustomer?.mobile || req.body.customerMobile).replace(/\D/g, ''),
-    serialNumber: req.body.serialNumber, model: req.body.model, productType: req.body.productType,
+    serialNumber: (engineerSubmission && machine.serialNumber) || req.body.serialNumber, model: (engineerSubmission && machine.model) || req.body.model, productType: (engineerSubmission && machine.productType) || req.body.productType,
+    ...(certificate ? { hasCommissioningCertificate: true, commissioningCertificate: {
+      ...certificate,
+      hardcopy: certificate.hardcopy ? await installationProof(req.user, certificate.hardcopy, 'Upload a valid certificate hardcopy.') : undefined,
+      invoiceNumber: (engineerSubmission && machine.invoiceNumber) || req.body.invoiceNumber || '',
+      invoiceDate: ((engineerSubmission && machine.invoiceDate) || req.body.invoiceDate) ? new Date((engineerSubmission && machine.invoiceDate) || req.body.invoiceDate).toISOString().slice(0, 10) : ''
+    } } : {}),
+    extendedWarranty: req.body.extendedWarranty === true,
+    extendedWarrantyProof: req.body.extendedWarranty === true ? await installationProof(req.user, req.body.extendedWarrantyProof) : undefined,
     commissioningNotes: req.body.commissioningNotes, checklist: req.body.checklist || checklistDefaults.map((label) => ({ label, complete: true })),
     photos: req.body.photos || [],
     serviceReport: {
       reportType: req.body.reportType,
       managerSameAsOwner: req.body.managerSameAsOwner === true,
-      trainingRecipientName: req.body.trainingRecipientName,
-      trainingRecipientMobile: req.body.trainingRecipientMobile,
+      trainingRecipientName: certificate?.trainingGiven === 'no' ? undefined : req.body.trainingRecipientName,
+      trainingRecipientMobile: certificate?.trainingGiven === 'no' ? undefined : req.body.trainingRecipientMobile,
       managerName: req.body.managerName,
       managerMobile: req.body.managerMobile,
       ownerName: req.body.ownerName,
@@ -314,24 +361,52 @@ router.post('/installations', authenticate, allowRoles('admin', 'service', 'engi
       attendancePhoto: req.body.attendancePhoto,
       invoiceCopy: req.body.invoiceCopy,
       engineerRemark: req.body.engineerRemark,
+      customerRemark: req.body.customerRemark,
       reportText: req.body.reportText,
       submittedAt: new Date()
     }
   });
-  machine.installationDate = installation.installationDate; machine.modelNumber = installation.model;
+  if ((!engineerSubmission || !machine.invoiceNumber) && Object.hasOwn(req.body, 'invoiceNumber')) machine.invoiceNumber = req.body.invoiceNumber;
+  if ((!engineerSubmission || !machine.invoiceDate) && Object.hasOwn(req.body, 'invoiceDate')) machine.invoiceDate = req.body.invoiceDate || null;
+  machine.installationDate = installation.installationDate;
+  if (!engineerSubmission || !machine.modelNumber) machine.modelNumber = installation.model;
+  machine.installationStatus = 'Installed';
   machine.status = 'installed'; machine.serialNumber = installation.serialNumber; machine.model = installation.model; machine.productType = installation.productType;
   await machine.save();
-  machine.installationStatus = 'Installed';
-  await machine.save();
+  if (machine.salesCustomer && machine.product && machine.serialNumber) {
+    const match = { product: machine.product, serialNumber: machine.serialNumber };
+    const owner = await SalesCustomer.findOne({ _id: machine.salesCustomer, deletedAt: null, purchaseHistory: { $elemMatch: match } }).select('purchaseHistory');
+    const purchase = owner?.purchaseHistory.find(item => String(item.product) === String(machine.product) && item.serialNumber === machine.serialNumber);
+    if (purchase) {
+      const expiry = machineWarranty({ purchaseDate: purchase.purchaseDate, installationDate: installation.installationDate }).warrantyExpiryDate;
+      await SalesCustomer.updateOne({ _id: owner._id, deletedAt: null, purchaseHistory: { $elemMatch: { _id: purchase._id, purchaseDate: purchase.purchaseDate } } }, {
+        $set: { 'purchaseHistory.$.installationDate': installation.installationDate, 'purchaseHistory.$.warrantyExpiryDate': expiry }
+      });
+    }
+  }
   if (order && req.user.role === 'engineer') {
     const remaining = await Machine.countDocuments({ _id: { $in: order.machines }, status: { $ne: 'installed' } });
     order.installationStatus = remaining ? 'In progress' : 'Installed';
     order.status = order.installationStatus;
     await order.save();
   }
-  if (machine.salesCustomer) await SalesCustomer.findOneAndUpdate({ _id: machine.salesCustomer, deletedAt: null }, { $set: { location: installation.location } }, { runValidators: true });
+  if (linkedCustomer && req.user.role !== 'engineer') {
+    const CustomerModel = machine.salesCustomer ? SalesCustomer : Customer;
+    await CustomerModel.findOneAndUpdate({ _id: linkedCustomer._id, deletedAt: null }, { $set: { address: installation.siteAddress, location: installation.location, state: req.body.state, district: req.body.district, city: req.body.city, pinCode: req.body.pinCode } }, { runValidators: true });
+  }
   await notifyBackOffice('Machine installation recorded', `${machine.machineCode} was installed by ${req.user.name}.`);
-  res.status(201).json({ installation, reference: `INS-${installation.id.slice(-8).toUpperCase()}` });
+  const response = installation.toObject();
+  delete response.extendedWarrantyProof;
+  delete response.commissioningCertificate;
+  res.status(201).json({ installation: response, reference: `INS-${installation.id.slice(-8).toUpperCase()}` });
+}));
+
+router.get('/installations/:id/certificate', authenticate, allowRoles('admin', 'service'), [param('id').isMongoId(), validate], asyncHandler(async (req, res) => {
+  const record = await Installation.findById(req.params.id).select('customerName siteAddress productType model serialNumber installationDate engineerName serviceReport.engineerRemark serviceReport.customerRemark +commissioningCertificate').lean();
+  if (!record?.commissioningCertificate) return res.status(404).json({ message: 'No commissioning certificate was recorded for this installation.' });
+  const { _id, commissioningCertificate, installationDate, serviceReport, ...details } = record;
+  const { hardcopy, ...certificate } = commissioningCertificate;
+  res.set('Cache-Control', 'private, no-store').json({ ...details, ...certificate, hasHardcopy: Boolean(hardcopy), engineerRemark: serviceReport?.engineerRemark, customerRemark: serviceReport?.customerRemark, installationDate: new Date(installationDate).toISOString().slice(0, 10), reference: 'INS-' + String(_id).slice(-8).toUpperCase() });
 }));
 
 router.get('/installations', authenticate, allowRoles('admin', 'service'), asyncHandler(async (req, res) => {
@@ -367,7 +442,7 @@ router.delete('/customers/:id', authenticate, allowRoles('admin'), [param('id').
   res.json(await deleteCustomer({ type: 'registered', id: req.params.id, actor }));
 }));
 
-router.post('/customers/register', authenticate, allowRoles('machine-enrollment'), [body('machineCode').isAlphanumeric(), body('name').trim().notEmpty(), body('mobile').matches(/^\+?[0-9\s-]{10,16}$/), body('serialNumber').trim().notEmpty(), validate], asyncHandler(async (req, res) => {
+router.post('/customers/register', authenticate, allowRoles('machine-enrollment'), [body('machineCode').isAlphanumeric(), body('name').trim().notEmpty(), body('mobile').matches(/^\+?[0-9\s-]{10,16}$/), body('serialNumber').trim().notEmpty(), body('purchaseDate').optional({ values: 'falsy' }).isISO8601({ strict: true }), validate], asyncHandler(async (req, res) => {
   const verified = await verifiedMachineSession(req.user, true);
   const machine = verified.machine;
   if (machine.machineCode !== req.body.machineCode.toUpperCase() || req.user.phoneHash !== phoneHash(req.body.mobile)) return res.status(403).json({ message: 'Registration must match the verified installation and phone.' });
@@ -383,12 +458,13 @@ router.post('/customers/register', authenticate, allowRoles('machine-enrollment'
     serialNumber: req.body.serialNumber, model: req.body.model || machine.model, productType: req.body.productType || machine.productType,
     location: installation?.location, email: req.body.email, address: req.body.address, purchaseDate: req.body.purchaseDate || undefined, dealer: req.body.dealer
   });
+  if (!machine.purchaseDate && customer.purchaseDate) machine.purchaseDate = customer.purchaseDate;
   machine.status = 'registered';
   machine.registeredCustomer = customer._id;
   if (!machine.salesCustomer && matchingCrmCustomers.length === 1) machine.salesCustomer = matchingCrmCustomers[0]._id;
   await machine.save();
   await notifyBackOffice('Customer registration completed', `${customer.name} registered machine ${machine.machineCode}.`);
-  res.status(201).json({ customer: { name: customer.name, machineCode: machine.machineCode }, customerToken: tokenFor({ machine: machine._id, customerId: customer.id, role: 'machine-customer', identityVerified: 'otp', phoneHash: phoneHash(customer.mobile) }, '30m') });
+  res.status(201).json({ customer: { name: customer.name, machineCode: machine.machineCode }, customerToken: tokenFor({ machine: machine._id, customerId: customer.id, role: 'machine-customer', identityVerified: req.user.identityVerified || 'otp', phoneHash: phoneHash(customer.mobile) }, '30m') });
 }));
 
 router.get('/customer/account', authenticate, asyncHandler(async (req, res) => {
@@ -400,7 +476,7 @@ router.get('/customer/account', authenticate, asyncHandler(async (req, res) => {
       if (!owner || !matchesPhoneHash(owner, req.user.phoneHash)) throw Object.assign(new Error('Customer verification no longer matches.'), { status: 403 });
       identities = [{ type: 'crm', record: owner }];
     } else identities = [{ type: 'registered', record: customer }];
-  } else if (req.user.role === 'qr-customer' && req.user.identityVerified === 'otp') {
+  } else if (req.user.role === 'qr-customer' && ['otp', 'phone-match'].includes(req.user.identityVerified)) {
     const qr = await QrCode.findOne({ code: req.user.code, status: 'assigned', version: req.user.assignmentVersion, customerId: req.user.customerId, customerType: req.user.customerType });
     const Model = req.user.customerType === 'crm' ? SalesCustomer : Customer;
     const owner = qr && await Model.findOne({ _id: req.user.customerId, deletedAt: null });
@@ -426,7 +502,7 @@ router.get('/customer/account', authenticate, asyncHandler(async (req, res) => {
   }
   res.set('Cache-Control', 'private, no-store');
   res.json({
-    customers: identities.map(({ type, record }) => ({ _id: record._id, recordType: type, name: record.name, mobile: record.mobile, address: record.address, purchaseHistory: type === 'crm' ? record.purchaseHistory || [] : [] })),
+    customers: identities.map(({ type, record }) => ({ _id: record._id, recordType: type, name: record.name, mobile: record.mobile, address: record.address, purchaseHistory: type === 'crm' ? (record.purchaseHistory || []).map(item => ({ _id: item._id, productName: item.productName, quantity: item.quantity, purchaseDate: item.purchaseDate, serialNumber: item.serialNumber, modelNumber: item.modelNumber })) : [] })),
     quotations: quotations.map(quote => ({ ...quote, qrCodes: quoteCodes.get(String(quote._id)) || [] })),
     machines: machines.map(machine => ({ ...machine, quotationNumber: quoteNumbers.get(String(machine.quotation)) || '' }))
   });
@@ -438,12 +514,31 @@ function customerMachine(req, res, next) {
   });
 }
 router.get('/tickets/products', customerMachine, asyncHandler(async (req, res) => {
-  res.json({ items: req.serviceProducts });
+  const customer = req.verifiedCustomer;
+  const installation = req.customerMachine && await Installation.findOne({ machine: req.customerMachine }).select('siteAddress serviceReport.mechanicName serviceReport.mechanicMobile').lean();
+  const operatorName = customer?.userName || installation?.serviceReport?.mechanicName;
+  const operatorMobile = customer?.userMobile || installation?.serviceReport?.mechanicMobile;
+  res.set('Cache-Control', 'private, no-store').json({ items: req.serviceProducts, defaults: {
+    operatorName, operatorMobile, serviceAddress: installation?.siteAddress || customer?.address
+  } });
+}));
+router.post('/tickets/video', customerMachine, ticketVideoUpload, asyncHandler(async (req, res) => {
+  if (!req.customerMachine || !req.verifiedCustomer) return res.status(403).json({ message: 'Select a linked machine before uploading a video.' });
+  res.status(201).json({ file: await storeTicketVideo(req.verifiedCustomer._id, req.file) });
+}));
+router.get('/tickets/:id/video', authenticate, allowRoles('admin', 'service', 'engineer'), [param('id').isMongoId(), validate], asyncHandler(async (req, res, next) => {
+  const filter = { _id: req.params.id, ...(req.user.role === 'engineer' ? { assignedEngineer: req.user.id } : {}) };
+  const ticket = await Ticket.findOne(filter).select('+complaintVideo').lean();
+  sendTicketVideo(res, next, ticket?.complaintVideo);
 }));
 router.post('/tickets', customerMachine, [
+  body('operatorName').optional().isString().bail().trim().isLength({ min: 1, max: 120 }).withMessage('Enter the operator or technician name.'),
+  body('operatorMobile').optional().isString().bail().trim().matches(/^\+?[0-9\s-]{10,16}$/).withMessage('Enter a valid operator or technician number.'),
+  body('serviceAddress').optional().isString().bail().trim().isLength({ max: 1000 }).withMessage('Keep the service address under 1000 characters.'),
   body('affectedMachineIds').optional().isArray({ min: 1, max: 25 }).withMessage('Select between 1 and 25 affected products.'),
   body('affectedMachineIds.*').isMongoId().withMessage('Choose a valid product.'),
   body('priority').optional().isIn(['Low', 'Medium', 'High']),
+  body('complaintVideo').optional().isString().isLength({ max: 70 }),
   body('issueCategory').isIn(['Error code', 'Not starting', 'Noise', 'Performance', 'Other']),
   body('description').trim().isLength({ min: 5, max: 3000 }), validate
 ], asyncHandler(async (req, res) => {
@@ -470,9 +565,10 @@ router.post('/tickets', customerMachine, [
     ticket = await Ticket.create({
       machine: machine._id, ...(req.serviceCustomerType === 'crm' ? { salesCustomer: customer._id } : { customer: customer._id }), machineType: products[0].productType || machine.productType,
       affectedProducts: products.map(serviceProductSnapshot),
+      operatorName: req.body.operatorName, operatorMobile: req.body.operatorMobile, serviceAddress: req.body.serviceAddress,
       requestLocation: req.user.role === 'company-customer' ? req.user.scanLocation : undefined,
       issueCategory: req.body.issueCategory, description: req.body.description, errorCode: req.body.errorCode,
-      photos: req.body.photos || [], priority: req.body.priority || 'Medium',
+      photos: req.body.photos || [], complaintVideo: req.body.complaintVideo ? await verifyTicketVideo(customer._id, req.body.complaintVideo) : undefined, priority: req.body.priority || 'Medium',
       idempotencyKey: idempotencyKey || undefined,
       statusHistory: [{ status: 'Open', note: 'Ticket created', changedBy: 'Customer' }],
       auditTrail: [{ action: 'created', message: 'Ticket created by customer', changedBy: 'Customer' }]
@@ -493,12 +589,12 @@ router.post('/tickets', customerMachine, [
 }));
 
 router.get('/tickets/mine', customerMachine, asyncHandler(async (req, res) => {
-  const filter = req.user.role === 'qr-customer' ? (req.serviceCustomerType === 'crm' ? { salesCustomer: req.verifiedCustomer._id } : { customer: req.verifiedCustomer._id }) : { $or: [{ machine: req.customerMachine }, { 'affectedProducts.machine': req.customerMachine }] };
-  const tickets = await Ticket.find(filter).select('ticketNumber issueCategory description priority status statusHistory affectedProducts createdAt updatedAt').sort({ createdAt: -1 }).lean();
+  const filter = req.user.role === 'company-customer' ? { $or: [{ machine: { $in: req.serviceProducts.map(p => p._id) } }, { 'affectedProducts.machine': { $in: req.serviceProducts.map(p => p._id) } }] } : req.user.role === 'qr-customer' ? (req.serviceCustomerType === 'crm' ? { salesCustomer: req.verifiedCustomer._id } : { customer: req.verifiedCustomer._id }) : { $or: [{ machine: req.customerMachine }, { 'affectedProducts.machine': req.customerMachine }] };
+  const tickets = await Ticket.find(filter).select('ticketNumber issueCategory description priority status statusHistory affectedProducts assignedEngineer createdAt updatedAt').populate('assignedEngineer', 'name').sort({ createdAt: -1 }).lean();
   res.json({ items: tickets });
 }));
 
-router.get('/engineer/attendance', authenticate, allowRoles('engineer'), asyncHandler(async (req, res) => {
+router.get('/engineer/attendance', authenticate, allowRoles('engineer'), requireAccess('attendance.page'), asyncHandler(async (req, res) => {
   const dateKey = istDateKey(new Date());
   const [today, items] = await Promise.all([
     EngineerAttendanceRecord.findOne({ engineer: req.user.id, dateKey }).lean(),
@@ -507,7 +603,7 @@ router.get('/engineer/attendance', authenticate, allowRoles('engineer'), asyncHa
   res.json({ today, items });
 }));
 
-router.post('/engineer/attendance/punch-out', authenticate, allowRoles('engineer'), [
+router.post('/engineer/attendance/punch-out', authenticate, allowRoles('engineer'), requireAccess('attendance.page'), requireAccess('attendance.punch', 'edit'), [
   body('location.latitude').isFloat({ min: -90, max: 90 }),
   body('location.longitude').isFloat({ min: -180, max: 180 }),
   body('punchOutPhoto.filename').isString().matches(/^[a-f0-9]{32}\.(jpg|png|webp)$/),
@@ -543,35 +639,30 @@ router.get('/admin/engineer-attendance', authenticate, allowRoles('admin'), asyn
 
 router.get('/engineer/tickets', authenticate, allowRoles('engineer'), asyncHandler(async (req, res) => {
   if (!(await Engineer.exists({ _id: req.user.id, active: true }))) return res.status(403).json({ message: 'Your engineer account is not active.' });
-  const items = await Ticket.find({ assignedEngineer: req.user.id })
-    .populate('machine', 'machineCode productType model serialNumber')
-    .populate('customer', 'name mobile')
+  const items = await Ticket.find({ assignedEngineer: req.user.id }).select('+complaintVideo')
+    .populate('machine', 'machineCode productType model serialNumber installationDate manufacturingDate coverageStatus')
+    .populate('customer', 'name mobile address')
     .sort({ updatedAt: -1 })
     .lean();
   await attachTicketCustomers(items);
-  res.json({ items });
+  res.json({ items: items.map(({ complaintVideo, ...ticket }) => ({ ...ticket, hasComplaintVideo: Boolean(complaintVideo) })) });
 }));
 
 router.post('/engineer/tickets/:id/report', authenticate, allowRoles('engineer'), [
   param('id').isMongoId(),
-  body('reportType').isIn(['Installation', 'Service']),
-  body('trainingRecipientName').trim().notEmpty().isLength({ max: 120 }),
-  body('trainingRecipientMobile').matches(/^\+?[0-9\s-]{10,16}$/),
-  body('managerName').trim().notEmpty().isLength({ max: 120 }),
-  body('managerMobile').matches(/^\+?[0-9\s-]{10,16}$/),
-  body('ownerName').trim().notEmpty().isLength({ max: 120 }),
-  body('ownerMobile').matches(/^\+?[0-9\s-]{10,16}$/),
-  body('mechanicName').trim().notEmpty().isLength({ max: 120 }),
-  body('mechanicMobile').matches(/^\+?[0-9\s-]{10,16}$/),
-  body('state').trim().notEmpty().isLength({ max: 120 }),
-  body('district').trim().notEmpty().isLength({ max: 120 }),
-  body('city').trim().notEmpty().isLength({ max: 120 }),
-  body('pinCode').trim().matches(/^[A-Za-z0-9 -]{3,12}$/),
-  body('latitude').isFloat({ min: -90, max: 90 }),
-  body('longitude').isFloat({ min: -180, max: 180 }),
-  body('reportText').trim().notEmpty().isLength({ max: 5000 }),
-  body('attendancePhoto.filename').isString().notEmpty(),
-  body('attendancePhoto.url').isString().matches(/^\/uploads\/[a-f0-9]{32}\.(jpg|png|webp)$/),
+  body('reportType').optional().isIn(['Installation', 'Service']),
+  body('reportText').optional().isString().trim().notEmpty().isLength({ max: 5000 }),
+  body('diagnosis').optional().isString().trim().notEmpty().isLength({ max: 1000 }),
+  body('workDone').optional().isString().trim().notEmpty().isLength({ max: 2500 }),
+  body('partsUsed').optional().isString().trim().isLength({ max: 500 }),
+  body('followUp').optional().isString().trim().isLength({ max: 500 }),
+  body('outcome').optional().isIn(['In progress', 'Resolved', 'Follow-up required']),
+  body().custom((_value, { req }) => { if (!req.body.reportText && (!req.body.diagnosis || !req.body.workDone)) throw new Error('Enter the diagnosis and work carried out.'); if (req.body.outcome === 'Follow-up required' && !req.body.followUp?.trim()) throw new Error('Describe the required follow-up.'); return true; }),
+  body('latitude').optional().isFloat({ min: -90, max: 90 }),
+  body('longitude').optional().isFloat({ min: -180, max: 180 }),
+  body().custom((_value, { req }) => { if ((req.body.latitude != null) !== (req.body.longitude != null)) throw new Error('Provide both coordinates together.'); return true; }),
+  body('attendancePhoto.filename').if(body('attendancePhoto').exists()).isString().matches(/^[a-f0-9]{32}\.(jpg|png|webp)$/),
+  body('attendancePhoto.url').if(body('attendancePhoto').exists()).isString().matches(/^\/uploads\/[a-f0-9]{32}\.(jpg|png|webp)$/),
   validate
 ], asyncHandler(async (req, res) => {
   const engineer = await Engineer.findOne({ _id: req.user.id, active: true }).select('name').lean();
@@ -581,28 +672,41 @@ router.post('/engineer/tickets/:id/report', authenticate, allowRoles('engineer')
   if (ticket.status === 'Closed' || ticket.status === 'Resolved') {
     return res.status(409).json({ message: 'A service report cannot be added to a resolved or closed request.' });
   }
-  const { reportType, trainingRecipientName, trainingRecipientMobile, managerName, managerMobile, ownerName, ownerMobile, mechanicName, mechanicMobile, state, district, city, pinCode, latitude, longitude, reportText, attendancePhoto } = req.body;
+  const customer = ticket.salesCustomer ? await SalesCustomer.findById(ticket.salesCustomer) : await Customer.findById(ticket.customer);
+  const installation = await Installation.findOne({ machine: ticket.machine }).lean();
+  const saved = installation?.serviceReport || {};
+  const input = { ...req.body };
+  let template;
+  if (input.template !== undefined) {
+    const parsed = serviceReportTemplate.safeParse(input.template);
+    if (!parsed.success) return res.status(422).json({ message: 'Check the service report field ' + parsed.error.issues[0].path.join('.') + '.' });
+    input.outcome = outcomeForCall(parsed.data.callStatus);
+    if (input.outcome === 'Follow-up required' && !input.followUp?.trim()) return res.status(422).json({ message: 'Describe the required follow-up.' });
+    if (!input.diagnosis || !input.workDone) return res.status(422).json({ message: 'Enter the problem diagnosed and action taken.' });
+    template = { ...parsed.data, ticketNumber: ticket.ticketNumber };
+  }
+  const reportText = input.reportText || [`Diagnosis: ${input.diagnosis}`, `Work carried out: ${input.workDone}`, input.partsUsed && `Parts / consumables: ${input.partsUsed}`, input.followUp && `Follow-up: ${input.followUp}`].filter(Boolean).join('\n\n');
+  const location = input.latitude != null ? { latitude: Number(input.latitude), longitude: Number(input.longitude) } : customer?.location?.latitude != null && customer?.location?.longitude != null ? customer.location : installation?.location;
   ticket.serviceReport = {
-    submittedByName: engineer.name, submittedBy: engineer._id,
-    reportType,
-    trainingRecipientName,
-    trainingRecipientMobile,
-    managerName,
-    managerMobile,
-    ownerName,
-    ownerMobile,
-    mechanicName,
-    mechanicMobile,
-    state,
-    district,
-    city,
-    pinCode,
-    location: { latitude: Number(latitude), longitude: Number(longitude) },
-    reportText,
-    attendancePhoto,
-    submittedAt: new Date()
+    submittedByName: engineer.name, submittedBy: engineer._id, reportType: input.reportType || 'Service',
+    ...Object.fromEntries(['ownerName', 'ownerMobile', 'managerName', 'managerMobile', 'state', 'district', 'city', 'pinCode'].map(key => [key, customer?.[key] || saved[key] || input[key] || undefined])),
+    trainingRecipientName: saved.trainingRecipientName || input.trainingRecipientName,
+    trainingRecipientMobile: saved.trainingRecipientMobile || input.trainingRecipientMobile,
+    mechanicName: saved.mechanicName || input.mechanicName, mechanicMobile: saved.mechanicMobile || input.mechanicMobile,
+    siteAddress: ticket.serviceAddress || customer?.address || installation?.siteAddress, location,
+    template,
+    diagnosis: input.diagnosis, workDone: input.workDone, partsUsed: input.partsUsed, followUp: input.followUp, outcome: input.outcome,
+    reportText, attendancePhoto: input.attendancePhoto, submittedAt: new Date()
   };
-  ticket.auditTrail.push({ action: 'service-report', message: `${reportType} service report submitted`, changedBy: engineer.name });
+  if (input.outcome) {
+    const nextStatus = input.outcome === 'Resolved' ? 'Resolved' : 'In Progress';
+    if (ticket.status !== nextStatus) {
+      ticket.status = nextStatus;
+      ticket.statusHistory.push({ status: nextStatus, note: input.followUp || '', changedBy: engineer.name, at: new Date() });
+    }
+    if (nextStatus === 'Resolved') ticket.resolutionNotes = input.workDone || reportText;
+  }
+  ticket.auditTrail.push({ action: 'service-report', message: `Service report submitted${input.outcome ? ': ' + input.outcome : ''}`, changedBy: engineer.name });
   await ticket.save();
   res.status(201).json({ ticket: { id: ticket.id, serviceReport: ticket.serviceReport } });
 }));
@@ -616,7 +720,7 @@ router.patch('/engineer/tickets/:id/status', authenticate, allowRoles('engineer'
   const engineer = await Engineer.findOne({ _id: req.user.id, active: true }).select('name').lean();
   if (!engineer) return res.status(403).json({ message: 'Your engineer account is not active.' });
   const ticket = await Ticket.findOne({ _id: req.params.id, assignedEngineer: engineer._id })
-    .populate('machine', 'machineCode productType model serialNumber')
+    .populate('machine', 'machineCode productType model serialNumber installationDate manufacturingDate coverageStatus')
     .populate('customer', 'name mobile');
   if (!ticket) return res.status(404).json({ message: 'This service request is not assigned to your engineer account.' });
   if (ticket.status === 'Closed' || ticket.status === 'Resolved') {
@@ -646,7 +750,7 @@ router.get('/tickets', authenticate, allowRoles('admin', 'service'), asyncHandle
     filter.$or = [{ ticketNumber: expression }, { description: expression }, { machine: { $in: related.machines } }, { customer: { $in: related.customers } }];
   }
   const [items, total] = await Promise.all([
-    Ticket.find(filter).populate('machine', 'machineCode productType model serialNumber').populate('customer', 'name mobile').populate('assignedTo', 'name').populate('assignedEngineer', 'name mobile').sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
+    Ticket.find(filter).populate('machine', 'machineCode productType model serialNumber installationDate manufacturingDate coverageStatus').populate('customer', 'name mobile').populate('assignedTo', 'name').populate('assignedEngineer', 'name mobile').sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
     Ticket.countDocuments(filter)
   ]);
   await attachTicketCustomers(items);
@@ -654,7 +758,7 @@ router.get('/tickets', authenticate, allowRoles('admin', 'service'), asyncHandle
 }));
 
 router.get('/tickets/:id', authenticate, allowRoles('admin', 'service'), [param('id').isMongoId(), validate], asyncHandler(async (req, res) => {
-  const ticket = await Ticket.findById(req.params.id)
+  const ticket = await Ticket.findById(req.params.id).select('+complaintVideo')
     .populate('machine', 'machineCode status productType model serialNumber createdAt')
     .populate('customer', 'name mobile email address')
     .populate('assignedTo', 'name email role')
@@ -667,8 +771,9 @@ router.get('/tickets/:id', authenticate, allowRoles('admin', 'service'), [param(
     Customer.findOne({ machine: ticket.machine._id }).select('name mobile email address purchaseDate dealer createdAt').lean(),
     Ticket.find({ $or: [{ machine: ticket.machine._id }, { 'affectedProducts.machine': ticket.machine._id }] }).select('ticketNumber issueCategory priority status createdAt').sort({ createdAt: -1 }).limit(20).lean()
   ]);
+  const { complaintVideo, ...ticketDetail } = ticket;
   res.json({
-    ticket,
+    ticket: { ...ticketDetail, hasComplaintVideo: Boolean(complaintVideo) },
     machineHistory: {
       machine: ticket.machine,
       installation,
@@ -764,6 +869,10 @@ router.patch('/tickets/:id', authenticate, allowRoles('admin', 'service'), [
     Ticket.findById(ticket._id).populate('assignedTo', 'name email role').populate('assignedEngineer', 'name mobile').populate('machine', 'machineCode').lean(),
     assignmentNotification ? notifyEngineerAssignment(assignmentNotification) : Promise.resolve(null)
   ]);
+  if (assignmentNotification) {
+    const customer = ticket.salesCustomer ? await SalesCustomer.findById(ticket.salesCustomer) : await Customer.findById(ticket.customer);
+    await EngineerNotification.create({ engineer: ticket.assignedEngineer, type: 'service', ticket: ticket._id, ticketNumber: ticket.ticketNumber, title: 'Service ticket assigned', message: `${ticket.ticketNumber}: ${ticket.issueCategory}`, customerName: customer?.name || 'Customer', address: customer?.address || '', qrNumbers: [assignmentNotification.machineCode] });
+  }
   if (assignmentNotification) await notifyBackOffice(`Ticket ${ticket.ticketNumber} assigned to engineer`, `${assignmentNotification.engineerName} (${assignmentNotification.mobile}) has been assigned to ${ticket.ticketNumber}.`);
   res.json({ ticket: updated, ...(notification ? { engineerNotification: notification } : {}) });
 }));
@@ -1003,6 +1112,11 @@ router.get('/export/:type', authenticate, allowRoles('admin', 'service'), asyncH
     if (req.query.status) exportFilter.status = String(req.query.status);
     if (expression) exportFilter.$or = [{ machineCode: expression }, { productType: expression }, { model: expression }, { serialNumber: expression }];
   } else return res.status(404).json({ message: 'This export is not available.' });
+  if (type === 'installations' && req.query.installationId !== undefined) {
+    if (req.user.role !== 'admin') return res.status(403).json({ message: 'Only admins can download an individual installation report.' });
+    if (typeof req.query.installationId !== 'string' || !/^[a-f0-9]{24}$/i.test(req.query.installationId)) return res.status(422).json({ message: 'Choose a valid installation.' });
+    exportFilter._id = req.query.installationId;
+  }
   if (await ExportModel.countDocuments(exportFilter) > 5000) {
     return res.status(413).json({ message: 'This export exceeds the 5,000-row synchronous limit. Narrow the filters and try again.' });
   }
@@ -1013,7 +1127,11 @@ router.get('/export/:type', authenticate, allowRoles('admin', 'service'), asyncH
   let rows;
   if (type === 'installations') {
     sheet.columns = [{ header: 'Installed', key: 'date', width: 22 }, { header: 'Machine code', key: 'machine', width: 18 }, { header: 'Serial number', key: 'serial', width: 22 }, { header: 'Customer', key: 'customer', width: 24 }, { header: 'Mobile', key: 'mobile', width: 18 }, { header: 'Engineer', key: 'engineer', width: 22 }, { header: 'Site address', key: 'address', width: 38 }, { header: 'Report', key: 'report', width: 70 }, { header: 'Submitted (IST)', key: 'submitted', width: 24 }, { header: 'Latitude', key: 'latitude', width: 16 }, { header: 'Longitude', key: 'longitude', width: 16 }, { header: 'Selfie', key: 'selfie', width: 55 }];
-    rows = await Installation.find(exportFilter).populate('machine', 'machineCode').sort({ createdAt: -1 }).lean();
+    const query = Installation.find(exportFilter).populate('machine', 'machineCode').sort({ createdAt: -1 }).limit(5000);
+    if (req.user.role === 'admin') query.select('+commissioningCertificate');
+    rows = await query.lean();
+    if (req.query.installationId && !rows.length) return res.status(404).json({ message: 'Installation not found.' });
+    if (req.user.role === 'admin') addCommissioningSheet(workbook, rows);
     rows.forEach((row) => sheet.addRow({ date: formatIST(row.installationDate), machine: row.machine?.machineCode, serial: row.serialNumber, customer: row.customerName, mobile: row.customerMobile, engineer: row.engineerName, address: row.siteAddress, report: row.serviceReport?.reportText, submitted: row.serviceReport?.submittedAt ? formatIST(row.serviceReport.submittedAt) : '', latitude: row.location?.latitude, longitude: row.location?.longitude, selfie: row.serviceReport?.attendancePhoto?.url }));
   } else if (type === 'customers') {
     sheet.columns = [{ header: 'Name', key: 'name', width: 24 }, { header: 'Mobile', key: 'mobile', width: 18 }, { header: 'Email', key: 'email', width: 28 }, { header: 'Machine code', key: 'machine', width: 18 }, { header: 'Serial number', key: 'serial', width: 22 }, { header: 'Registered', key: 'date', width: 22 }];
@@ -1021,7 +1139,7 @@ router.get('/export/:type', authenticate, allowRoles('admin', 'service'), asyncH
     rows.forEach((row) => sheet.addRow({ name: row.name, mobile: row.mobile, email: row.email, machine: row.machine?.machineCode, serial: row.serialNumber, date: formatIST(row.createdAt) }));
   } else if (type === 'tickets') {
     sheet.columns = [{ header: 'Reported date', key: 'reportedDate', width: 18 }, { header: 'Reported time (IST)', key: 'reportedTime', width: 20 }, { header: 'Product', key: 'product', width: 24 }, { header: 'Product / serial no.', key: 'serial', width: 26 }, { header: 'Model', key: 'model', width: 24 }, { header: 'Ticket', key: 'ticket', width: 22 }, { header: 'Machine code', key: 'machine', width: 18 }, { header: 'Customer', key: 'customer', width: 24 }, { header: 'Nature of issue', key: 'category', width: 20 }, { header: 'Priority', key: 'priority', width: 14 }, { header: 'Status', key: 'status', width: 18 }, { header: 'Created', key: 'date', width: 22 }, { header: 'Description', key: 'description', width: 50 }];
-    rows = await Ticket.find(exportFilter).populate('machine', 'machineCode productType model serialNumber').populate('customer', 'name').sort({ createdAt: -1 }).lean();
+    rows = await Ticket.find(exportFilter).populate('machine', 'machineCode productType model serialNumber installationDate manufacturingDate coverageStatus').populate('customer', 'name').sort({ createdAt: -1 }).lean();
     await attachTicketCustomers(rows);
     rows.forEach((row) => sheet.addRow({ reportedDate: new Date(row.createdAt).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' }), reportedTime: new Date(row.createdAt).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: true }), product: ticketProductText(row, 'productName'), serial: ticketProductText(row, 'productNumber'), model: ticketProductText(row, 'model'), ticket: row.ticketNumber, machine: row.machine?.machineCode, customer: row.customer?.name, category: row.issueCategory, priority: row.priority, status: row.status, date: formatIST(row.createdAt), description: row.description }));
   } else if (type === 'machine-master') {
@@ -1114,8 +1232,8 @@ router.get('/machines/qr.pdf', authenticate, allowRoles('admin', 'sales'), async
   const cardHeight = (doc.page.height - margin * 2 - headerHeight - gapY * (rows - 1)) / rows;
   const qrSize = Math.min(cardWidth - 18, cardHeight - 48);
   function drawHeader(pageNumber) {
-    doc.fillColor('#145c4a').font('Helvetica-Bold').fontSize(16).text(config.companyName, margin, margin);
-    doc.fillColor('#5c6b63').font('Helvetica').fontSize(8).text('Scan for installation and service support', margin, margin + 21);
+    doc.image(fileURLToPath(new URL('../../client/public/ve-r-mobility.jpg', import.meta.url)), margin, margin, { fit: [136, 28], align: 'left' });
+    doc.fillColor('#5c6b63').font('Helvetica').fontSize(8).text('Scan for installation and service support', margin, margin + 30);
     doc.fillColor('#87938d').fontSize(8).text(`QR STICKER SHEET  ·  ${pageNumber}`, pageWidth - 150, margin + 4, { width: 120, align: 'right' });
     doc.moveTo(margin, margin + headerHeight - 5).lineTo(pageWidth - margin, margin + headerHeight - 5).strokeColor('#dce6df').stroke();
   }

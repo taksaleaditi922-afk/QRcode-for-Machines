@@ -1,3 +1,4 @@
+import { accessFor, requireAccess } from './access-control.js';
 import { Router } from 'express';
 import mongoose from 'mongoose';
 import ExcelJS from 'exceljs';
@@ -26,7 +27,7 @@ const asyncHandler = fn => expressAsyncHandler(async (req, res) => {
   if (responded) res.json(payload);
 });
 const audit = (req, action, before, after, remarks = '') => ({ actor: req.user.id, action, at: new Date(), before, after, remarks });
-router.use(authenticate, allowRoles('admin', 'engineer', 'sales'));
+router.use(authenticate, allowRoles('admin', 'engineer', 'sales'), requireAccess('attendance.page'));
 const admin = allowRoles('admin');
 const staff = allowRoles('engineer', 'sales');
 router.delete('/employees/:role/:id', admin, asyncHandler(async (req, res) => {
@@ -68,9 +69,11 @@ async function saveRow(row, req, action, before, remarks, requestId) {
   return row;
 }
 router.get('/context', asyncHandler(async (req, res) => {
+  const access = await accessFor(req.user);
+  const showRequests = access['attendance.requests'] !== 'hidden';
   const requestFilter = req.user.role === 'admin' ? {} : { employee: req.user.id };
-  const [settings, shifts, leaveTypes, holidays, requests, profiles, requestTotal] = await Promise.all([policy(), Shift.find().sort({ _id: 1 }).lean(), LeaveType.find().lean(), Holiday.find().sort({ dateKey: 1 }).lean(), Request.find(requestFilter).sort({ createdAt: -1, _id: -1 }).limit(100).lean(), req.user.role === 'admin' ? Profile.find().lean() : Profile.find({ employee: req.user.id }).lean(), Request.countDocuments(requestFilter)]);
-  const result = { settings, shifts, leaveTypes, holidays, requests, profiles, requestTotal };
+  const [settings, shifts, leaveTypes, holidays, requests, profiles, requestTotal] = await Promise.all([policy(), Shift.find().sort({ _id: 1 }).lean(), LeaveType.find().lean(), Holiday.find().sort({ dateKey: 1 }).lean(), showRequests ? Request.find(requestFilter).sort({ createdAt: -1, _id: -1 }).limit(100).lean() : [], req.user.role === 'admin' ? Profile.find().lean() : Profile.find({ employee: req.user.id }).lean(), showRequests ? Request.countDocuments(requestFilter) : 0]);
+  const result = { settings, shifts, holidays, profiles, ...(showRequests ? { leaveTypes, requests, requestTotal } : {}), canPunch: access['attendance.punch'] === 'edit', canSubmitRequests: access['attendance.requests'] === 'edit' };
   if (req.user.role === 'admin') {
     const [engineers, sales] = await Promise.all([Engineer.find({ active: true }).select('name').lean(), User.find({ role: 'sales', deletedAt: null, active: { $ne: false } }).select('name').lean()]);
     result.employees = [...engineers.map(e => ({ ...e, role: 'engineer' })), ...sales.map(e => ({ ...e, role: 'sales' }))];
@@ -80,13 +83,15 @@ router.get('/context', asyncHandler(async (req, res) => {
     const open = await Attendance.findOne({ engineer: req.user.id, punchInAt: { $exists: true }, punchOutAt: null }).sort({ dateKey: -1 }).lean();
     result.openRecord = open ? { ...open, ...calculateAttendance(open) } : null;
     result.todayRecord = await Attendance.findOne({ engineer: req.user.id, dateKey: dateKey() }).lean();
-    const year = dateKey().slice(0, 4);
-    const approved = await Request.find({ employee: req.user.id, kind: 'leave', status: 'approved', from: { $gte: year + '-01-01', $lte: year + '-12-31' } }).lean();
-    result.balances = leaveTypes.map(t => ({ ...t, remaining: t.annualDays - approved.filter(r => String(r.leaveType) === String(t._id)).reduce((n, r) => n + daysBetween(r.from, r.to), 0) }));
+    if (showRequests) {
+      const year = dateKey().slice(0, 4);
+      const approved = await Request.find({ employee: req.user.id, kind: 'leave', status: 'approved', from: { $gte: year + '-01-01', $lte: year + '-12-31' } }).lean();
+      result.balances = leaveTypes.map(t => ({ ...t, remaining: t.annualDays - approved.filter(r => String(r.leaveType) === String(t._id)).reduce((n, r) => n + daysBetween(r.from, r.to), 0) }));
+    }
   }
   res.json(result);
 }));
-router.get('/requests', asyncHandler(async (req, res) => {
+router.get('/requests', requireAccess('attendance.requests'), asyncHandler(async (req, res) => {
   const page = Number(req.query.page || 1);
   if (!Number.isInteger(page) || page < 1 || page > 100000) fail('Invalid request history page.');
   const filter = req.user.role === 'admin' ? {} : { employee: req.user.id };
@@ -143,7 +148,7 @@ router.get('/records', asyncHandler(async (req, res) => {
   }
   res.json({ items, summary });
 }));
-router.post('/punch/:action', staff, asyncHandler(async (req, res) => {
+router.post('/punch/:action', staff, requireAccess('attendance.punch', 'edit'), asyncHandler(async (req, res) => {
   const action = req.params.action, now = new Date();
   if (!['in', 'out', 'break-start', 'break-end'].includes(action)) fail('Invalid attendance action.');
   const settings = await policy(); const { profile, shift } = await assigned(req.user.id);
@@ -171,7 +176,7 @@ router.post('/punch/:action', staff, asyncHandler(async (req, res) => {
   await saveRow(row, req, action, before);
   res.json({ item: { ...row.toObject(), ...calculateAttendance(row.toObject()) } });
 }));
-router.post('/requests', staff, asyncHandler(async (req, res) => {
+router.post('/requests', staff, requireAccess('attendance.requests', 'edit'), asyncHandler(async (req, res) => {
   const kind = req.body.kind; if (!['leave', 'correction'].includes(kind)) fail('Invalid request kind.');
   const from = day(req.body.from), to = day(req.body.to || from);
   if (daysBetween(from, to) < 1 || daysBetween(from, to) > 366 || from.slice(0, 4) !== to.slice(0, 4)) fail('Choose dates within one calendar year, up to 366 days.');

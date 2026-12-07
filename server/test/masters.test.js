@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
-import mongoose from 'mongoose';
 import jwt from 'jsonwebtoken';
 import { randomUUID } from 'node:crypto';
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import { createMySqlFixture } from './mysql-fixture.js';
+import { connectMySql, disconnectMySql } from '../src/mysql-database.js';
 import salesRouter from '../src/sales-routes.js';
 import categoryRouter, { ProductCategory } from '../src/product-categories.js';
 import { CustomerCategory } from '../src/customer-categories.js';
@@ -21,9 +21,9 @@ test('per-line discount limits override the fallback, including explicit zero',(
 });
 
 test('masters: category integrity, per-product discounts, permissions, edit conflicts and quotation snapshots',{timeout:120000},async()=>{
-  const mongo=await MongoMemoryServer.create();let server;
+  const database=await createMySqlFixture();let server;
   try{
-    await mongoose.connect(mongo.getUri());await ProductCategory.init();
+    await connectMySql(database.uri);await ProductCategory.init();
     const admin=await User.create({name:'Master Admin',email:'master-admin@test.invalid',role:'admin',passwordHash:'fixture'});
     const sales=await User.create({name:'Master Sales',email:'master-sales@test.invalid',role:'sales',passwordHash:'fixture'});
     const app=express();app.use(express.json());app.use('/sales',salesRouter);app.use('/product-categories',categoryRouter);app.use((error,_req,res,_next)=>res.status(error.status||500).json({message:error.message}));
@@ -59,5 +59,5 @@ test('masters: category integrity, per-product discounts, permissions, edit conf
     assert.ok(await SalesAudit.exists({entity:'product',entityId:product._id,action:'update_discount_rule'}));
     const search=await call(admin,'/sales/discount-master?search=balancer');assert.equal(search.data.total,1);assert.equal(search.data.items[0].standardDiscount,5);
     assert.equal((await call(admin,'/sales/discount-master?search=%5B')).status,200);
-  }finally{if(server)await new Promise(resolve=>server.close(resolve));await mongoose.disconnect();await mongo.stop();}
+  }finally{if(server)await new Promise(resolve=>server.close(resolve));await disconnectMySql();await database.stop();}
 });

@@ -11,7 +11,7 @@ export const config = {
   googleMapsKey: process.env.GOOGLE_MAPS_API_KEY || '',
   companyName: process.env.COMPANY_NAME || 'Ve R Mobility Solutions',
   port: Number(process.env.PORT || 4001),
-  mongoUri: process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/qr-machine-care',
+  mysqlDatabaseUrl: process.env.MYSQL_DATABASE_URL || '',
   jwtSecret: process.env.JWT_SECRET || 'development-secret-change-me',
   clientUrl: process.env.CLIENT_URL || 'http://localhost:5173',
   publicUrl: process.env.PUBLIC_APP_URL || process.env.CLIENT_URL || 'http://localhost:5173',
@@ -19,7 +19,7 @@ export const config = {
 };
 
 if (process.env.NODE_ENV === 'production') {
-  if (!process.env.MONGODB_URI) throw new Error('MONGODB_URI must be configured in production.');
+  if (!process.env.MYSQL_DATABASE_URL) throw new Error('MYSQL_DATABASE_URL must be configured in production.');
   if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32 || /replace|change.?me|development/i.test(process.env.JWT_SECRET)) {
     throw new Error('Set JWT_SECRET to a unique random value of at least 32 characters in production.');
   }

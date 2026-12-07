@@ -1,4 +1,5 @@
 import { companyQrUrl } from '../company-routes.js';
+import { accessFor } from '../access-control.js';
 import { customerDetails } from './scan-service.js';
 import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import QRCode from 'qrcode';
@@ -82,6 +83,7 @@ export async function scan(req, res) {
   const record = await existing(req.params.code);
   res.set('Cache-Control', 'private, no-store');
   if (record.status !== 'assigned') return res.json({ code: record.code, status: record.status, canLink: req.qrUser.role === 'engineer' && record.status === 'unassigned' });
-  const details = await customerDetails(record.customerType, record.customerId, true);
+  const access = await accessFor(req.qrUser);
+  const details = await customerDetails(record.customerType, record.customerId, true, access['finance.revenue'] !== 'hidden' || req.qrUser.role === 'service');
   res.json({ ...result(record), role: req.qrUser.role, ...details });
 }

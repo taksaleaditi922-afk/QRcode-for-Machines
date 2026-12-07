@@ -35,7 +35,6 @@ export default function CustomerAccount({ token }) {
     {account?.customers.flatMap(customer => customer.purchaseHistory || []).map(item => <article className="customer-account-purchase" key={item._id}>
       <b>{item.productName} · Qty {item.quantity}</b>
       <span>{date(item.purchaseDate)}{item.serialNumber ? ' · S/N ' + item.serialNumber : ''}{item.modelNumber ? ' · Model ' + item.modelNumber : ''}</span>
-      <small>{item.warrantyEndDate ? 'Warranty until ' + date(item.warrantyEndDate) : 'Warranty end date not recorded'}</small>
     </article>)}
     {account && !account.customers.some(customer => customer.purchaseHistory?.length) && <p className="muted">No mapped past purchases are available.</p>}
   </section>;

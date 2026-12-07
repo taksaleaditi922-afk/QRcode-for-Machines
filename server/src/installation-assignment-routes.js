@@ -1,3 +1,5 @@
+import { InstallationRequest, installationRequestReference } from './installation-requests.js';
+import { accessFor } from './access-control.js';
 import { Router } from 'express';
 import { param } from 'express-validator';
 import { EngineerNotification } from './models.js';
@@ -36,23 +38,27 @@ router.get('/engineer/assigned-installations', authenticate, allowRoles('enginee
     }),
     ...registeredCustomers.map(customer => [String(customer._id), customer])
   ]);
+  const requests = await InstallationRequest.find({ _id: { $in: machines.map(machine => machine.installationRequest).filter(Boolean) } })
+    .select('customerName mobile address').lean();
+  const requestMap = new Map(requests.map(record => [String(record._id), record]));
   const legacyOrderIds = new Set(legacyOrders.map(order => String(order._id)));
   const items = machines.flatMap(machine => {
     const order = relatedOrders.find(candidate => candidate.machines.some(id => String(id) === String(machine._id)));
-    if (!order) return [];
-    const isLegacyAssignment = !machine.assignedEngineer && legacyOrderIds.has(String(order._id));
+    const installationRequest = requestMap.get(String(machine.installationRequest));
+    if (!order && !installationRequest) return [];
+    const isLegacyAssignment = !machine.assignedEngineer && legacyOrderIds.has(String(order?._id));
     if (String(machine.assignedEngineer || (isLegacyAssignment ? order.engineer : '')) !== String(req.user.id)) return [];
-    const customerId = machine.salesCustomer || machine.registeredCustomer || order.customer;
+    const customerId = machine.salesCustomer || machine.registeredCustomer || order?.customer;
     return [{
       ...machine,
-      orderId: String(order._id),
-      orderNumber: order.number,
-      quotation: order.quotation,
-      customer: customerMap.get(String(customerId)) || null,
+      orderId: String(order?._id || installationRequest._id),
+      orderNumber: order?.number || installationRequestReference(installationRequest._id),
+      quotation: order?.quotation,
+      customer: installationRequest ? { _id: installationRequest._id, name: installationRequest.customerName, mobile: installationRequest.mobile, address: installationRequest.address } : customerMap.get(String(customerId)) || null,
       installationStatus: machine.installationStatus === 'Unassigned'
         ? (isLegacyAssignment ? order.installationStatus : 'Assigned')
         : machine.installationStatus || (isLegacyAssignment ? order.installationStatus : 'Assigned'),
-      assignedAt: machine.assignedAt || order.assignedAt
+      assignedAt: machine.assignedAt || order?.assignedAt
     }];
   });
   res.json({ items });
@@ -62,6 +68,7 @@ router.post('/engineer/assigned-installations/:id/start', authenticate, allowRol
   param('id').isMongoId(),
   validate
 ], asyncHandler(async (req, res) => {
+  if ((await accessFor(req.user))['installation.submit'] !== 'edit') return res.status(403).json({ message: 'Installation submission is disabled for this account.' });
   const machine = await Machine.findOne({ _id: req.params.id, status: 'generated' });
   if (!machine) return res.status(404).json({ message: 'Assigned installation not found.' });
   const order = await SalesOrder.findOne({ machines: machine._id }).select('engineer installationStatus');

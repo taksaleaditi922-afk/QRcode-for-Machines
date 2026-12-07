@@ -16,7 +16,7 @@ export default function LinkQR({ customer, token, initialCode = '' }) {
     if (!scannerOpen) return; let disposed = false;
     import('html5-qrcode').then(({ Html5QrcodeScanner }) => {
       if (disposed) return;
-      const instance = new Html5QrcodeScanner(id, { fps: 10, qrbox: { width: 220, height: 220 } }, false); scanner.current = instance;
+      const instance = new Html5QrcodeScanner(id, { fps: 10, qrbox: (width, height) => { const size = Math.floor(Math.min(width, height, 290) * .8); return { width: size, height: size }; } }, false); scanner.current = instance;
       instance.render(value => { try { setCode(parseQR(value)); setScannerOpen(false); setMessage('QR read. Tap Link QR to capture GPS and confirm.'); } catch(e) { setMessage(e.message); } }, () => {});
     }).catch(e => setMessage(e.message));
     return () => { disposed = true; scanner.current?.clear().catch(() => {}); scanner.current = null; };

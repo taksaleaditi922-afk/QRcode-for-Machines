@@ -1,21 +1,21 @@
-﻿import test from 'node:test';
+import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
-import mongoose from 'mongoose';
 import jwt from 'jsonwebtoken';
 import ExcelJS from 'exceljs';
-import {MongoMemoryServer} from 'mongodb-memory-server';
+import { createMySqlFixture } from './mysql-fixture.js';
+import { connectMySql, disconnectMySql } from '../src/mysql-database.js';
 import router from '../src/service-report-routes.js';
 import coreRouter from '../src/routes.js';
 import {User,Engineer,Machine,Ticket} from '../src/models.js';
 import {SalesCustomer} from '../src/sales-models.js';
 import {config} from '../src/config.js';
 test('service report MIS filters IST dates, preserves CRM names, exports report content and restricts access',{timeout:120000},async()=>{
- const mongo=await MongoMemoryServer.create();let server;const recipients=config.backOfficeEmails;config.backOfficeEmails=[];
+ const database=await createMySqlFixture();let server;const recipients=config.backOfficeEmails;config.backOfficeEmails=[];
  try{
- await mongoose.connect(mongo.getUri());
+ await connectMySql(database.uri);
  const admin=await User.create({name:'Admin',email:'mis-admin@test.invalid',role:'admin',passwordHash:'fixture'}),sales=await User.create({name:'Sales',email:'mis-sales@test.invalid',role:'sales',passwordHash:'fixture'}),service=await User.create({name:'Service',email:'mis-service@test.invalid',role:'service',passwordHash:'fixture'});
- const engineer=await Engineer.create({name:'Technician',mobile:'9000000091'}),customer=await SalesCustomer.create({name:'MIS workshop',mobile:'9000000092',address:'Thane'}),machine=await Machine.create({machineCode:'MIS001',productType:'Lift',serialNumber:'SN-1'});
+ const engineer=await Engineer.create({name:'Technician',mobile:'9000000091'}),customer=await SalesCustomer.create({name:'MIS workshop',mobile:'9000000092',address:'Thane',state:'Maharashtra',district:'Thane',city:'Thane',pinCode:'400615',location:{latitude:19.27,longitude:72.96}}),machine=await Machine.create({machineCode:'MIS001',productType:'Lift',serialNumber:'SN-1'});
  const photo={filename:'a'.repeat(32)+'.jpg',url:'/uploads/'+'a'.repeat(32)+'.jpg'};
  const report={reportType:'Service',trainingRecipientName:'Operator',trainingRecipientMobile:'9000000092',managerName:'Manager',managerMobile:'9000000092',ownerName:'Owner',ownerMobile:'9000000092',mechanicName:'Mechanic',mechanicMobile:'9000000092',state:'Maharashtra',district:'Thane',city:'Thane',pinCode:'400615',location:{latitude:19.27,longitude:72.96},attendancePhoto:photo,reportText:'Replaced faulty valve and tested machine.',submittedAt:new Date('2026-11-23T19:00:00Z'),submittedByName:'Original technician',submittedBy:engineer._id};
  await Ticket.create({ticketNumber:'MIS-TICKET',machine:machine._id,salesCustomer:customer._id,issueCategory:'Performance',description:'Lift not working',assignedEngineer:engineer._id,serviceReport:report});
@@ -34,5 +34,19 @@ test('service report MIS filters IST dates, preserves CRM names, exports report 
  const submitted=await send(engineer,'/engineer/tickets/'+next.id+'/report',entry);assert.equal(submitted.status,201);assert.equal((await submitted.json()).ticket.serviceReport.submittedByName,engineer.name);
  assert.equal((await send(engineer,'/engineer/tickets/'+next.id+'/status',{status:'Resolved',note:'Valve tested and working'},'PATCH')).status,200);
  assert.equal((await (await call(admin,'/')).json()).total,2);
- }finally{config.backOfficeEmails=recipients;if(server)await new Promise(resolve=>server.close(resolve));await mongoose.disconnect();await mongo.stop();}
+ const followTicket=await Ticket.create({ticketNumber:'MIS-SIMPLE',machine:machine._id,salesCustomer:customer._id,issueCategory:'Performance',description:'Machine loses pressure',assignedEngineer:engineer._id,status:'Assigned'});
+ const postReport=(actor,body)=>fetch(`http://127.0.0.1:${server.address().port}/engineer/tickets/${followTicket.id}/report`,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+jwt.sign({id:actor.id,role:actor.role||'engineer'},config.jwtSecret)},body:JSON.stringify(body)});
+ const simple={diagnosis:'Pressure valve leaking',workDone:'Inspected valve and ordered replacement',partsUsed:'Replacement valve pending',outcome:'Follow-up required',followUp:'Return when replacement valve arrives'};
+ assert.equal((await postReport(engineer,{...simple,followUp:''})).status,422);
+ assert.equal((await postReport(engineer,{...simple,diagnosis:''})).status,422);
+ assert.equal((await postReport(sales,simple)).status,403);
+ const followResponse=await postReport(engineer,simple);assert.equal(followResponse.status,201,await followResponse.text());
+ const followSaved=await Ticket.findById(followTicket._id);
+ assert.equal(followSaved.status,'In Progress');assert.equal(followSaved.serviceReport.location.latitude,19.27);assert.equal(followSaved.serviceReport.city,'Thane');assert.equal(followSaved.serviceReport.attendancePhoto,undefined);assert.equal(followSaved.serviceReport.trainingRecipientName,undefined);
+ assert.equal(followSaved.serviceReport.followUp,simple.followUp);
+ const resolveResponse=await postReport(engineer,{diagnosis:simple.diagnosis,workDone:'Replaced valve and tested pressure under load',partsUsed:'One valve',outcome:'Resolved'});assert.equal(resolveResponse.status,201,await resolveResponse.text());
+ const resolved=await Ticket.findById(followTicket._id);assert.equal(resolved.status,'Resolved');assert.equal(resolved.statusHistory.at(-1).status,'Resolved');assert.ok(resolved.serviceReport.reportText.includes('Replaced valve'));assert.equal(await SalesCustomer.countDocuments(),1);
+ const newExport=await call(admin,'/export.xlsx');const newBook=new ExcelJS.Workbook();await newBook.xlsx.load(Buffer.from(await newExport.arrayBuffer()));assert.ok(JSON.stringify(newBook.worksheets[0].getSheetValues()).includes('Replaced valve'));
+
+ }finally{config.backOfficeEmails=recipients;if(server)await new Promise(resolve=>server.close(resolve));await disconnectMySql();await database.stop();}
 });

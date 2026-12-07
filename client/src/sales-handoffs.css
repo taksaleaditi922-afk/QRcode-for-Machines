@@ -1,8 +1,57 @@
-.order-assignment{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:14px;padding:14px 0}
-.order-assignment .field-label{margin:0;min-width:0}
-.order-assignment>div{display:grid;justify-items:end;gap:8px}
-.order-assignment>div small{color:var(--muted);text-align:right}
-.quotation-qr-records article{padding:15px 0;border-top:1px solid var(--line)}
-.quotation-qr-records article h3{margin:0 0 12px}
-.sales-order-workspace{min-width:0}
-@media(max-width:600px){.order-assignment{grid-template-columns:minmax(0,1fr)}.order-assignment>div{justify-items:stretch}.order-assignment>div small{text-align:left}}
+.quotation-qr-records article { padding: 15px 0; border-top: 1px solid var(--line); }
+.quotation-qr-records article h3 { margin: 0 0 12px; }
+.sales-order-workspace { min-width: 0; }
+
+.handoff-machine { padding: 16px 0; border-top: 1px solid var(--line); min-width: 0; }
+.handoff-machine-heading { display: flex; justify-content: space-between; align-items: start; gap: 12px; }
+.handoff-machine-heading > div { display: grid; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+.handoff-machine-heading small { color: var(--muted); font-size: 12px; }
+
+.order-assignment {
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #f7f9fa;
+}
+.order-assignment-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.order-assignment-heading label { font-size: 14px; font-weight: 650; }
+.order-assignment-heading small { font-size: 12px; color: var(--muted); }
+.order-assignment-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: stretch;
+  gap: 10px;
+}
+.order-assignment-controls select,
+.order-assignment-controls > .button {
+  min-height: 44px;
+  margin: 0;
+}
+.order-assignment-controls select { min-width: 0; width: 100%; height: 44px; padding-block: 0; }
+.order-assignment-success {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: #eaf0f5;
+  color: #21415c;
+  font-size: 13px;
+}
+.order-assignment-success svg { flex-shrink: 0; }
+
+@media (max-width: 600px) {
+  .handoff-machine-heading { flex-wrap: wrap; }
+  .order-assignment-controls { grid-template-columns: minmax(0, 1fr); }
+  .order-assignment-controls select { font-size: 16px; }
+}

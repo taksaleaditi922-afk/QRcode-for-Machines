@@ -21,7 +21,7 @@ async function binding(data) {
     if (!owner) return null;
     const mobile = machine.status === 'registered' ? owner?.mobile : owner?.customerMobile;
     const linked = machine.salesCustomer ? await SalesCustomer.findOne({_id:machine.salesCustomer,deletedAt:null}) : null;
-    if (machine.salesCustomer ? !linked || !matchesPhone(linked,data.mobile) : !mobile || (machine.status === 'registered' ? !matchesPhone(owner, data.mobile) : phoneKey(mobile) !== phoneKey(data.mobile))) return null;
+    if (machine.salesCustomer ? !linked || !matchesPhone(linked,data.mobile) : !mobile || (machine.status === 'registered' ? !matchesPhone(owner, data.mobile) : !matchesPhone({ mobile, ownerMobile: owner.serviceReport?.ownerMobile, managerMobile: owner.serviceReport?.managerMobile }, data.mobile))) return null;
     return { purpose: `scan:legacy:${machine.id}:${owner.id}`, payload: { role: machine.status === 'registered' ? 'machine-customer' : 'machine-enrollment', machine: machine.id, ...(machine.status === 'registered' ? { customerId: owner.id } : {}), phoneHash: phoneHash(data.mobile), identityVerified: 'otp' } };
   }
   const qr = await QrCode.findOne({ code: data.code, status: 'assigned' }); if (!qr) return null;
@@ -33,6 +33,13 @@ export function createScanRouter({ createChallenge = createOtpChallenge, verifyC
   const router = Router();
   const sendLimit = rateLimit({ windowMs: 15 * 60000, limit: 5, message: { message: 'Too many verification-code requests. Please wait and try again.' }, standardHeaders: true, legacyHeaders: false });
   const verifyLimit = rateLimit({ windowMs: 15 * 60000, limit: 15, message: { message: 'Too many verification attempts. Please wait and try again.' }, standardHeaders: true, legacyHeaders: false });
+  router.post('/access', verifyLimit, asyncHandler(async (req, res) => {
+    const data = parse(input, req.body);
+    const match = await binding(data);
+    if (!match) throw scanError('This number is not linked to this product. Enter the saved owner, manager or contact number.', 403);
+    const payload = { ...match.payload, identityVerified: 'phone-match' };
+    res.set('Cache-Control', 'no-store').json({ token: jwt.sign(payload, config.jwtSecret, { expiresIn: '30m' }), role: payload.role });
+  }));
   router.post('/otp', sendLimit, asyncHandler(async(req,res) => {
     const smsReady = deliveryConfigured();
     if (!smsReady && process.env.NODE_ENV === 'production') return res.status(503).json({ message: 'SMS verification is not configured. Please contact the administrator.' });
@@ -61,7 +68,7 @@ export function createScanRouter({ createChallenge = createOtpChallenge, verifyC
   }));
   router.get('/:code/me', authenticate, asyncHandler(async(req,res) => {
     const p = req.user;
-    if (p.role !== 'qr-customer' || p.identityVerified !== 'otp' || p.code !== String(req.params.code).toUpperCase()) throw scanError('This customer session cannot access another QR.', 403);
+    if (p.role !== 'qr-customer' || !['otp', 'phone-match'].includes(p.identityVerified) || p.code !== String(req.params.code).toUpperCase()) throw scanError('This customer session cannot access another QR.', 403);
     const qr = await QrCode.findOne({ code: p.code, status: 'assigned', version: p.assignmentVersion, customerId: p.customerId, customerType: p.customerType });
     if (!qr) throw scanError('This QR assignment changed. Verify again.', 403);
     const owner = await (p.customerType === 'crm' ? SalesCustomer : Customer).findOne({ _id: p.customerId, deletedAt: null });

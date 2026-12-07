@@ -26,10 +26,10 @@ export async function authenticate(req, res, next) {
         const code = engineer.pendingInstallation;
         const machine = await Machine.findOne({ machineCode: code }).select('_id status');
         const completed = machine && machine.status !== 'generated' && await Installation.exists({ machine: machine._id });
-        if (completed) await Engineer.updateOne({ _id: engineer._id, pendingInstallation: code }, { $unset: { pendingInstallation: 1 } });
+        if (!machine || completed) await Engineer.updateOne({ _id: engineer._id, pendingInstallation: code }, { $unset: { pendingInstallation: 1 } });
         else {
           const path = req.originalUrl.split('?')[0].replace(/^\/api/, '');
-          const allowed = (req.method === 'GET' && (path.toLowerCase() === '/machines/lookup/' + code.toLowerCase() || path === '/field/location/reverse')) || (req.method === 'POST' && ['/installations', '/uploads', '/uploads/invoice', '/engineer/installation/start', '/engineer/attendance/punch-out'].includes(path));
+          const allowed = (req.method === 'GET' && (path.toLowerCase() === '/machines/lookup/' + code.toLowerCase() || path === '/field/location/reverse')) || (req.method === 'POST' && ['/installations', '/uploads', '/uploads/invoice', '/uploads/warranty-proof', '/engineer/installation/start', '/engineer/attendance/punch-out'].includes(path));
           if (!allowed || (['/installations', '/engineer/installation/start'].includes(path) && req.body.machineCode?.toUpperCase() !== code)) return res.status(423).json({ message: 'Complete the pending installation before opening other sections.', installationRequired: code });
         }
       }

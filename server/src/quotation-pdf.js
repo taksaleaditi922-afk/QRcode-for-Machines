@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { calculate } from './sales-domain.js';
 import template from '../../shared/quotation-template.json' with {type:'json'};
 
-const W=594.96,H=841.92,X=33,RIGHT=563.25,WIDTH=RIGHT-X,MID=298.5,PURPLE='#948fe3',BORDER='#808080';
+const W=594.96,H=841.92,X=33,RIGHT=563.25,WIDTH=RIGHT-X,MID=298.5,BLUE='#07579e',BORDER='#808080';
 const asset=name=>fileURLToPath(new URL('../assets/quotation/'+name,import.meta.url));
 const cash=paise=>new Intl.NumberFormat('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2}).format(paise/100);
 const wordsSmall=['Zero','One','Two','Three','Four','Five','Six','Seven','Eight','Nine','Ten','Eleven','Twelve','Thirteen','Fourteen','Fifteen','Sixteen','Seventeen','Eighteen','Nineteen'];
@@ -34,14 +34,18 @@ export async function createQuotationPdf(quote){
   function rect(x,y,w,h,color){if(color)doc.save().fillColor(color).rect(x,y,w,h).fill().restore();doc.save().lineWidth(.45).strokeColor(BORDER).rect(x,y,w,h).stroke().restore();}
   function text(value,x,y,w,{size=9.2,bold=false,align='left',color='#000000'}={}){doc.font(bold?'Helvetica-Bold':'Helvetica').fontSize(size).fillColor(color).text(String(value??''),x,y,{width:w,align,lineGap:0,paragraphGap:0});}
   function textHeight(value,width,size=9.2,bold=false){return doc.font(bold?'Helvetica-Bold':'Helvetica').fontSize(size).heightOfString(String(value??''),{width,lineGap:0});}
-  function header(){doc.image(asset('letterhead.png'),X,35,{width:WIDTH,height:100.75});}
+  function header(){
+    doc.image(asset('letterhead.png'),X,35,{width:WIDTH,height:100.75});
+    doc.save().fillColor('#ffffff').rect(X+2,77,151,39).fill().restore();
+    doc.image(fileURLToPath(new URL('../../client/public/ve-r-mobility.jpg',import.meta.url)),X+5,79,{fit:[143,35],align:'left',valign:'center'});
+  }
   function newPage(){doc.addPage();header();text('Estimate No.: '+(quote.number||'DRAFT')+' | '+(customer.name||''),X,138,WIDTH,{size:8,align:'right'});return 154;}
   function customerBlock(){
     const name=customer.name||'',address=String(customer.address||'').trim(),supply=placeOfSupply(customer,quote.placeOfSupply);
     const date=new Date(quote.createdAt||Date.now()).toLocaleDateString('en-GB',{day:'2-digit',month:'2-digit',year:'numeric',timeZone:'Asia/Kolkata'}).replaceAll('/','-');
     const nameHeight=textHeight(name,257,9.2,true),addressHeight=textHeight(address,257);
     const bodyHeight=Math.max(96,nameHeight+addressHeight+52),top=135.75;
-    rect(X,top,MID-X,16.5,PURPLE);rect(MID,top,RIGHT-MID,16.5,PURPLE);
+    rect(X,top,MID-X,16.5,BLUE);rect(MID,top,RIGHT-MID,16.5,BLUE);
     text('Estimate For',36,top+2.5,255,{bold:true,color:'#ffffff'});text('Estimate Details',MID+3,top+2.5,RIGHT-MID-6,{bold:true,color:'#ffffff',align:'right'});
     rect(X,top+16.5,MID-X,bodyHeight);rect(MID,top+16.5,RIGHT-MID,bodyHeight);
     let y=top+18.5;text(name,36,y,257,{bold:true});y+=nameHeight+4;text(address,36,y,257);y+=addressHeight+6;
@@ -65,7 +69,7 @@ export async function createQuotationPdf(quote){
   function gridRow(values,y,height,{heading=false,bold=false,sizes=[]}={}){
     let x=X;
     values.forEach((value,i)=>{
-      const width=columns[i];rect(x,y,width,height,heading?PURPLE:null);
+      const width=columns[i];rect(x,y,width,height,heading?BLUE:null);
       const size=heading?sizes[i]||8.8:cellSize(value,i,sizes[i]||8.8,bold);
       const nameStyle=i===1&&!heading&&!bold,th=cellHeight(value,i,size,nameStyle),top=y+Math.max(3,(height-th)/2);
       if(nameStyle){const [name,...rest]=String(value).split('\n');text(name,x+2,top,width-4,{size,bold:true});if(rest.length)text(rest.join('\n'),x+2,top+textHeight(name,width-4,size,true),width-4,{size});}
@@ -87,20 +91,20 @@ export async function createQuotationPdf(quote){
   y=gridRow(['','Total','','',sums.items.reduce((sum,item)=>sum+item.quantity,0),'','',cash(sums.subtotal-sums.discount),cash(sums.tax),'',cash(sums.total)],y,16.5,{bold:true});
   // Repeat the compact tax header when many tax rates need their own summary page.
   const taxColumns=[67.5,75,52.5,70.5],taxWidth=MID-X;
-  const taxHeading=()=>{let x=X;['Tax type','Taxable amount','Rate','Tax amount'].forEach((value,index)=>{rect(x,y,taxColumns[index],15.75,PURPLE);text(value,x+2,y+3,taxColumns[index]-4,{size:8.3,bold:true,color:'#ffffff',align:index?'right':'left'});x+=taxColumns[index];});rect(MID,y,RIGHT-MID,15.75,PURPLE);text('Amounts',MID+2,y+3,RIGHT-MID-4,{bold:true,color:'#ffffff'});y+=15.75;};
+  const taxHeading=()=>{let x=X;['Tax type','Taxable amount','Rate','Tax amount'].forEach((value,index)=>{rect(x,y,taxColumns[index],15.75,BLUE);text(value,x+2,y+3,taxColumns[index]-4,{size:8.3,bold:true,color:'#ffffff',align:index?'right':'left'});x+=taxColumns[index];});rect(MID,y,RIGHT-MID,15.75,BLUE);text('Amounts',MID+2,y+3,RIGHT-MID-4,{bold:true,color:'#ffffff'});y+=15.75;};
   if(y+90>780)y=newPage();
   let summaryTop=y;taxHeading();let index=0;
   for(const tax of taxes){
     if(y+16>775){rect(X,summaryTop,taxWidth,y-summaryTop);rect(MID,summaryTop,RIGHT-MID,y-summaryTop);y=newPage();summaryTop=y;taxHeading();}
     let x=X;[tax.type,cash(tax.base),tax.rate.toFixed(1)+'%',cash(tax.tax)].forEach((value,column)=>{text(value,x+2,y+3,taxColumns[column]-4,{size:8.8,align:column?'right':'left'});x+=taxColumns[column];});
-    if(index===0){text('Sub Total',MID+2,y+3,120);text(cash(sums.total),MID+125,y+3,RIGHT-MID-127,{align:'right'});}if(index===1){text('Total',MID+2,y+3,120,{bold:true});text(cash(sums.total),MID+125,y+3,RIGHT-MID-127,{align:'right',bold:true});}
+    if(index===0){text('Subtotal',MID+2,y+3,120);text(cash(sums.total),MID+125,y+3,RIGHT-MID-127,{align:'right'});}if(index===1){text('Total',MID+2,y+3,120,{bold:true});text(cash(sums.total),MID+125,y+3,RIGHT-MID-127,{align:'right',bold:true});}
     y+=15.75;index++;
   }
   if(taxes.length<2){text('Total',MID+2,y+3,120,{bold:true});text(cash(sums.total),MID+125,y+3,RIGHT-MID-127,{align:'right',bold:true});y+=15.75;}
   rect(X,summaryTop,taxWidth,y-summaryTop);rect(MID,summaryTop,RIGHT-MID,y-summaryTop);
   const words=amountInWords(sums.total),wordsHeight=Math.max(15.75,textHeight(words,taxWidth-6,9.1)+4);
   if(y+15.75+wordsHeight>780)y=newPage();
-  rect(X,y,taxWidth,15.75,PURPLE);text('Estimate order Amount In Words',X+3,y+3,taxWidth-6,{bold:true,color:'#ffffff',align:'center'});rect(MID,y,RIGHT-MID,15.75+wordsHeight);y+=15.75;rect(X,y,taxWidth,wordsHeight);text(words,X+3,y+3,taxWidth-6,{align:'center',size:9.1});y+=wordsHeight;
+  rect(X,y,taxWidth,15.75,BLUE);text('Estimate Amount in Words',X+3,y+3,taxWidth-6,{bold:true,color:'#ffffff',align:'center'});rect(MID,y,RIGHT-MID,15.75+wordsHeight);y+=15.75;rect(X,y,taxWidth,wordsHeight);text(words,X+3,y+3,taxWidth-6,{align:'center',size:9.1});y+=wordsHeight;
   const terms=String(quote.terms||template.terms),custom=terms!==template.terms;
   const blocks=[];
   if(!custom)blocks.push(terms);
@@ -127,7 +131,8 @@ export async function createQuotationPdf(quote){
     if(index>0||y+footerHeight>H-35)y=newPage();
     doc.image(asset('bank-terms-signatory.png'),X,y,{width:WIDTH,height:352.5});
     if(custom){doc.save().fillColor('#ffffff').rect(210.5,y+16,175.5,footerHeight-16).fill().restore();text(block,215.5,y+20,166,{size:9.1});}
-    if(index>0){rect(210,y,177,15.75,PURPLE);text('Terms and conditions (continued)',213,y+3,170,{size:8.8,bold:true,color:'#ffffff'});}
+    rect(X,y,177,15.75,BLUE);text('Bank Details',X+3,y+3,170,{size:8.8,bold:true,color:'#ffffff'});
+    rect(210,y,177,15.75,BLUE);text(index>0?'Terms and Conditions (Continued)':'Terms and Conditions',213,y+3,170,{size:8.8,bold:true,color:'#ffffff'});
     if(footerHeight>352.5){doc.save().fillColor('#ffffff').rect(X,y+352.5,176.25,footerHeight-352.5).fill().rect(387,y+352.5,176.25,footerHeight-352.5).fill().restore();for(const x of [X,210,387,RIGHT])doc.strokeColor(BORDER).lineWidth(.45).moveTo(x,y+352.5).lineTo(x,y+footerHeight).stroke();doc.moveTo(X,y+footerHeight).lineTo(RIGHT,y+footerHeight).stroke();}
   }
   doc.end();return result;

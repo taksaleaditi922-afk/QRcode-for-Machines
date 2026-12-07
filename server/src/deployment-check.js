@@ -1,7 +1,7 @@
 export function deploymentIssues(env) {
   const errors=[], warnings=[];
   if(env.NODE_ENV!=='production') errors.push('Set NODE_ENV=production for deployment.');
-  if(!/^mongodb(?:\+srv)?:\/\//.test(env.MONGODB_URI||'')) errors.push('Set MONGODB_URI to the production MongoDB connection string.');
+  if(!/^mysql:\/\//.test(env.MYSQL_DATABASE_URL||'')) errors.push('Set MYSQL_DATABASE_URL to the production MySQL connection string.');
   if(!env.JWT_SECRET||env.JWT_SECRET.length<32||/replace|change.?me|development/i.test(env.JWT_SECRET)) errors.push('Set a unique JWT_SECRET of at least 32 characters.');
   if(!/^[a-f0-9]{64}$/i.test(env.SALES_PII_KEY||'')) errors.push('Set SALES_PII_KEY to a stable 32-byte hex encryption key. Keep the existing key when migrating encrypted data.');
   function secureOrigin(value){try{const url=new URL(value);return url.protocol==='https:'&&url.origin===value.replace(/\/$/,'')&&!url.username&&!url.password&&!/^(localhost|127\.|192\.168\.|10\.|\[::1\])/.test(url.hostname);}catch{return false;}}

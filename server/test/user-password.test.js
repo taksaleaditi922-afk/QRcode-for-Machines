@@ -1,17 +1,18 @@
-﻿import test from 'node:test';
+import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
 import mongoose from 'mongoose';
 import jwt from 'jsonwebtoken';
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import { createMySqlFixture } from './mysql-fixture.js';
+import { connectMySql, disconnectMySql } from '../src/mysql-database.js';
 import router from '../src/routes.js';
 import fieldRouter from '../src/field-routes.js';
 import { config } from '../src/config.js';
 import { User } from '../src/models.js';
 test('only current admins can change team passwords; old credentials fail and passwords remain hashed', { timeout: 120000 }, async () => {
-  const mongo = await MongoMemoryServer.create(); let server;
+  const database = await createMySqlFixture(); let server;
   try {
-    await mongoose.connect(mongo.getUri());
+    await connectMySql(database.uri);
     const original = 'OriginalPassword123!'; const replacement = 'ReplacementPassword456!';
     const hash = await User.hashPassword(original);
     const admin = await User.create({ name: 'Admin', email: 'admin@password.invalid', role: 'admin', passwordHash: hash });
@@ -48,5 +49,5 @@ test('only current admins can change team passwords; old credentials fail and pa
     }
     await User.updateOne({ _id: admin.id }, { role: 'service' });
     assert.equal((await call(admin, path, 'PATCH', { password: 'AnotherPassword789!' })).status, 403);
-  } finally { if (server) await new Promise(resolve => server.close(resolve)); await mongoose.disconnect(); await mongo.stop(); }
+  } finally { if (server) await new Promise(resolve => server.close(resolve)); await disconnectMySql(); await database.stop(); }
 });

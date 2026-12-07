@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
-import mongoose from 'mongoose';
 import jwt from 'jsonwebtoken';
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import { createMySqlFixture } from './mysql-fixture.js';
+import { connectMySql, disconnectMySql } from '../src/mysql-database.js';
 import { User } from '../src/models.js';
 import { SalesCustomer, Product, Quotation } from '../src/sales-models.js';
 import pdfRouter from '../src/quotation-pdf-routes.js';
@@ -28,9 +28,9 @@ test('estimate PDF supports the reference table and multiple product pages',asyn
   const many=await createQuotationPdf({...base,items:Array.from({length:30},(_,index)=>({...base.items[0],name:'Product '+index,quantity:2}))});assert.ok(many.length>pdf.length);
 });
 test('quotation PDFs use server catalogue prices, customer ownership and discount approval',{timeout:120000},async()=>{
-  const mongo=await MongoMemoryServer.create();let server;
+  const database=await createMySqlFixture();let server;
   try{
-    await mongoose.connect(mongo.getUri());
+    await connectMySql(database.uri);
     const [admin,sales,other,service]=await User.create(['admin','sales','sales','service'].map((role,index)=>({name:'PDF '+index,email:'pdf'+index+'@test.invalid',role,passwordHash:'fixture'})));
     const customer=await SalesCustomer.create({name:'PDF Workshop',mobile:'9000000081',address:'PDF workshop road',state:'Telangana',gstin:'36AALCK2191A1ZQ'});
     const product=await Product.create({name:'Service charge',model:'Wheel Alignment',itemType:'service',hsn:'998719',unit:'NOS',price:7500,stock:0,tax:18,standardDiscount:10});
@@ -43,5 +43,5 @@ test('quotation PDFs use server catalogue prices, customer ownership and discoun
     const quote=await Quotation.create({number:'PDF-SAVED',clientId:'pdf-test',salesperson:sales._id,customer:customer._id,customerSnapshot:customer.toObject(),items:calculate([{...body.items[0],name:product.name,unitPrice:7500,tax:18}]).items,totals:{total:885000},validUntil:new Date('2099-01-01'),terms:'Payment as agreed.',approvalRequired:true});
     assert.equal((await call(other,'/quotations/'+quote.id+'/pdf')).status,404);assert.equal((await call(sales,'/quotations/'+quote.id+'/pdf')).status,403);
     quote.approvedBy=admin._id;await quote.save();const saved=await call(sales,'/quotations/'+quote.id+'/pdf');assert.equal(saved.status,200);assert.match(saved.headers.get('content-disposition'),/estimate-PDF-SAVED.pdf/);assert.equal(saved.headers.get('cache-control'),'private, no-store');
-  }finally{if(server)await new Promise(resolve=>server.close(resolve));await mongoose.disconnect();await mongo.stop();}
+  }finally{if(server)await new Promise(resolve=>server.close(resolve));await disconnectMySql();await database.stop();}
 });

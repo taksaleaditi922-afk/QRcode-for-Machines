@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
-import mongoose from 'mongoose';
 import jwt from 'jsonwebtoken';
 import ExcelJS from 'exceljs';
-import { MongoMemoryReplSet } from 'mongodb-memory-server';
+import { createMySqlFixture } from './mysql-fixture.js';
+import { connectMySql, disconnectMySql } from '../src/mysql-database.js';
 import router from '../src/customer-import.js';
 import productImport from '../src/product-import.js';
 import fieldRouter from '../src/field-routes.js';
@@ -13,9 +13,9 @@ import { SalesCustomer, SalesAudit, Product } from '../src/sales-models.js';
 import { config } from '../src/config.js';
 
 test('customer CSV/XLSX templates, preview, import, validation and permissions', { timeout: 120000 }, async () => {
-  const mongo = await MongoMemoryReplSet.create({ replSet: { count: 1 } }); let server;
+  const database = await createMySqlFixture(); let server;
   try {
-    await mongoose.connect(mongo.getUri());
+    await connectMySql(database.uri);
     const admin = await User.create({ name: 'Import Admin', email: 'import@test.invalid', role: 'admin', passwordHash: 'unused' });
     const sales = await User.create({ name: 'Sales', email: 'sales@test.invalid', role: 'sales', passwordHash: 'unused' });
     const app = express(); app.use('/products/import', productImport); app.use('/import', router); app.use(fieldRouter); app.use((e, req, res, next) => res.status(e.status || 500).json({ message: e.message }));
@@ -69,5 +69,5 @@ test('customer CSV/XLSX templates, preview, import, validation and permissions',
     pw.getWorksheet('Products').addRow(['New Product', 'VR1', 'P2', 0, 0]);
     assert.equal((await productUpload(await pw.xlsx.writeBuffer(), true, admin, 'products.xlsx')).data.importedCount, 1);
     assert.equal((await Product.findOne({ model: 'P2' })).tax, 18);
-  } finally { if (server) await new Promise(resolve => server.close(resolve)); await mongoose.disconnect(); await mongo.stop(); }
+  } finally { if (server) await new Promise(resolve => server.close(resolve)); await disconnectMySql(); await database.stop(); }
 });

@@ -2,9 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
 import { createScanRouter } from '../src/qr/qr-scan-routes.js';
-import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import { createMySqlFixture } from './mysql-fixture.js';
+import { connectMySql, disconnectMySql } from '../src/mysql-database.js';
 import { Customer, Machine, OtpChallenge } from '../src/models.js';
 
 test('production without SMS configuration returns unavailable without claiming a code was sent', async () => {
@@ -20,9 +20,9 @@ test('production without SMS configuration returns unavailable without claiming 
 
 test('development codes stay visible on resends and only the newest code verifies', { timeout: 120000 }, async () => {
   const previous = process.env.NODE_ENV; process.env.NODE_ENV = 'development';
-  const mongo = await MongoMemoryServer.create(); let server, generated = 0;
+  const database = await createMySqlFixture(); let server, generated = 0;
   try {
-    await mongoose.connect(mongo.getUri());
+    await connectMySql(database.uri);
     const machine = await Machine.create({ machineCode: 'DEVCODE001', status: 'registered' });
     await Customer.create({ name: 'Local customer', mobile: '9000000011', machine: machine._id, serialNumber: 'DEV-1' });
     const app = express(); app.use(express.json());
@@ -46,5 +46,5 @@ test('development codes stay visible on resends and only the newest code verifie
     assert.equal((await call('/verify', { ...body, otp: '123456' })).status, 401);
     assert.equal((await call('/verify', { ...body, otp: '654321' })).status, 200);
     assert.equal((await call('/verify', { ...body, otp: '654321' })).status, 401);
-  } finally { if (previous === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = previous; if (server) await new Promise(resolve => server.close(resolve)); await mongoose.disconnect(); await mongo.stop(); }
+  } finally { if (previous === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = previous; if (server) await new Promise(resolve => server.close(resolve)); await disconnectMySql(); await database.stop(); }
 });

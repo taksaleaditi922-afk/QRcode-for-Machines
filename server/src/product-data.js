@@ -1,7 +1,9 @@
 import { z } from 'zod';
+import { productResourceFields } from './product-resources.js';
 const amount = z.coerce.number().finite().min(0).max(100000000);
 const optionalText = z.string().trim().max(4000).optional();
 export const productInput = z.object({
+  ...productResourceFields,
   name: z.string().trim().min(1).max(200), make: z.string().trim().max(200).default(''), model: z.string().trim().max(200).default(''),
   itemType: z.enum(['product', 'service']).default('product'), hsn: z.string().trim().regex(/^\d{0,8}$/).default(''), itemCode: z.string().trim().max(80).default(''),
   specifications: optionalText, unit: z.string().trim().min(1).max(30).default('NOS'), secondaryUnit: z.string().trim().max(30).default(''), conversionFactor: z.coerce.number().positive().max(1000000).default(1),

@@ -2,6 +2,7 @@ import { attendanceFields } from './attendance-fields.js';
 import { categorySchemaFields } from './customer-categories.js';
 import { customerLocation } from './customer-location.js';
 import { customerChangeSchema } from './customer-history.js';
+import { machineWarranty } from './machine-warranty.js';
 import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
 
@@ -35,6 +36,7 @@ const serviceReportSchema = new Schema({
   submittedAt: { type: Date, default: Date.now }
 }, { _id: false });
 const machineSchema = new Schema({
+  installationRequest: { type: Schema.Types.ObjectId, ref: 'InstallationRequest' },
   salesCustomer: { type: Schema.Types.ObjectId, ref: 'SalesCustomer' },
   registeredCustomer: { type: Schema.Types.ObjectId, ref: 'Customer', index: true },
   salesperson: { type: Schema.Types.ObjectId, ref: 'User' },
@@ -44,7 +46,9 @@ const machineSchema = new Schema({
   status: { type: String, enum: ['generated', 'installed', 'registered'], default: 'generated', index: true },
   productType: String, model: String, serialNumber: { type: String, index: true }
 }, { timestamps: true });
-machineSchema.add({ product: { type: Schema.Types.ObjectId, ref: 'Product' }, purchaseDate: Date, modelNumber: String, manufacturingDate: Date, installationDate: Date, coverageStatus: { type: String, enum: ['Warranty', 'AMC', 'Out of Warranty'], default: 'Warranty' },
+machineSchema.add({ warrantyExpiryDate: { type: String, select: false } });
+machineSchema.pre('save', function () { this.warrantyExpiryDate = machineWarranty(this).warrantyExpiryDate; });
+machineSchema.add({ invoiceNumber: { type: String, maxlength: 100 }, invoiceDate: Date, product: { type: Schema.Types.ObjectId, ref: 'Product' }, purchaseDate: Date, modelNumber: String, manufacturingDate: Date, installationDate: Date, coverageStatus: { type: String, enum: ['Warranty', 'AMC', 'Out of Warranty'], default: 'Warranty' },
   qrImage: { type: String, maxlength: 200000 },
   qrDeletedAt: { type: Date, default: null, index: true },
   assignedEngineer: { type: Schema.Types.ObjectId, ref: 'Engineer', index: true },
@@ -53,6 +57,13 @@ machineSchema.add({ product: { type: Schema.Types.ObjectId, ref: 'Product' }, pu
   installationStatus: { type: String, enum: ['Unassigned', 'Assigned', 'In progress', 'Installed'], default: 'Unassigned', index: true }
 });
 machineSchema.index({ createdAt: -1 });
+const installationReportSchema = serviceReportSchema.clone();
+installationReportSchema.path('attendancePhoto').required(false);
+installationReportSchema.path('reportText').required(false);
+installationReportSchema.add({ customerRemark: { type: String, maxlength: 2000 } });
+for (const field of ['trainingRecipientName', 'trainingRecipientMobile']) {
+  installationReportSchema.path(field).required(function () { return this.ownerDocument().commissioningCertificate?.trainingGiven !== 'no'; });
+}
 const installationSchema = new Schema({
   machine: { type: Schema.Types.ObjectId, ref: 'Machine', required: true, unique: true },
   engineer: { type: Schema.Types.ObjectId, ref: 'Engineer' },
@@ -65,7 +76,11 @@ const installationSchema = new Schema({
   serialNumber: { type: String, required: true, index: true },
   model: String, productType: { type: String, required: true },
   commissioningNotes: String, photos: [photoSchema],
-  serviceReport: serviceReportSchema,
+  serviceReport: installationReportSchema,
+  extendedWarranty: Boolean,
+  commissioningCertificate: { type: Schema.Types.Mixed, select: false },
+  hasCommissioningCertificate: Boolean,
+  extendedWarrantyProof: { type: String, select: false },
   checklist: [{ label: String, complete: Boolean }]
 }, { timestamps: true });
 const customerSchema = new Schema({
@@ -80,7 +95,11 @@ customerSchema.add({ contacts: [{ name: { type: String, maxlength: 150 }, role: 
 customerSchema.add(categorySchemaFields());
 customerSchema.add({ district: String, ownerMobile: String, managerSameAsOwner: { type: Boolean, default: false } });
 customerSchema.plugin(customerLocation);
+const ticketReportSchema = serviceReportSchema.clone();
+for (const field of ['trainingRecipientName', 'trainingRecipientMobile', 'managerName', 'managerMobile', 'ownerName', 'ownerMobile', 'mechanicName', 'mechanicMobile', 'state', 'district', 'city', 'pinCode', 'location.latitude', 'location.longitude', 'attendancePhoto']) ticketReportSchema.path(field).required(false);
+ticketReportSchema.add({ template: Schema.Types.Mixed, diagnosis: String, workDone: String, partsUsed: String, followUp: String, siteAddress: String, outcome: { type: String, enum: ['In progress', 'Resolved', 'Follow-up required'] } });
 const ticketSchema = new Schema({
+  operatorName: { type: String, maxlength: 120 }, operatorMobile: String, serviceAddress: { type: String, maxlength: 1000 },
   requestLocation: { latitude:Number, longitude:Number, capturedAt:Date },
   ticketNumber: { type: String, unique: true, index: true },
   machine: { type: Schema.Types.ObjectId, ref: 'Machine', required: true, index: true },
@@ -90,7 +109,7 @@ const ticketSchema = new Schema({
   affectedProducts: [{ machine: { type: Schema.Types.ObjectId, ref: 'Machine', required: true }, productName: String, productNumber: String, model: String }],
   issueCategory: { type: String, required: true, enum: ['Error code', 'Not starting', 'Noise', 'Performance', 'Other'] },
   description: { type: String, required: true },
-  errorCode: String, photos: [photoSchema],
+  errorCode: String, photos: [photoSchema], complaintVideo: { type: String, select: false },
   priority: { type: String, enum: ['Low', 'Medium', 'High'], default: 'Medium' },
   status: { type: String, enum: ['Open', 'Assigned', 'In Progress', 'Resolved', 'Closed'], default: 'Open', index: true },
   assignedTo: { type: Schema.Types.ObjectId, ref: 'User', index: true },
@@ -98,7 +117,7 @@ const ticketSchema = new Schema({
   statusHistory: [{ status: String, note: String, changedBy: String, at: { type: Date, default: Date.now } }],
   auditTrail: [{ action: String, message: String, changedBy: String, at: { type: Date, default: Date.now } }],
   resolutionNotes: String,
-  serviceReport: serviceReportSchema,
+  serviceReport: ticketReportSchema,
   idempotencyKey: { type: String, unique: true, sparse: true }
 }, { timestamps: true });
 ticketSchema.index({ createdAt: -1 });
@@ -149,12 +168,15 @@ export const User = model('User', userSchema);
 export const OtpChallenge = model('OtpChallenge', otpSchema);
 const engineerNotificationSchema = new Schema({
   engineer: { type: Schema.Types.ObjectId, ref: 'Engineer', required: true, index: true },
-  order: { type: Schema.Types.ObjectId, ref: 'SalesOrder', required: true },
+  order: { type: Schema.Types.ObjectId, ref: 'SalesOrder', required: function () { return this.type !== 'service'; } },
+  type: { type: String, enum: ['installation', 'service'], default: 'installation' },
+  ticket: { type: Schema.Types.ObjectId, ref: 'Ticket' },
+  ticketNumber: String,
   title: { type: String, required: true, maxlength: 200 },
   message: { type: String, required: true, maxlength: 2000 },
   customerName: { type: String, required: true, maxlength: 200 },
   address: { type: String, maxlength: 1000 },
-  quotationNumber: { type: String, required: true, maxlength: 100 },
+  quotationNumber: { type: String, required: function () { return this.type !== 'service'; }, maxlength: 100 },
   qrNumbers: { type: [String], default: [] },
   readAt: Date
 }, { timestamps: true });

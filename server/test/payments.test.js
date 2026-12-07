@@ -4,11 +4,12 @@ import { randomUUID, createHmac } from 'node:crypto';
 import express from 'express';
 import mongoose from 'mongoose';
 import jwt from 'jsonwebtoken';
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import { createMySqlFixture } from './mysql-fixture.js';
+import { connectMySql, disconnectMySql } from '../src/mysql-database.js';
 import router, { paymentWebhook, revenue } from '../src/payment-routes.js';
 import { Payment, PaymentSale } from '../src/payment-models.js';
 import { User, Engineer, Customer } from '../src/models.js';
-import { SalesCustomer } from '../src/sales-models.js';
+import { Product, SalesCustomer } from '../src/sales-models.js';
 import { config } from '../src/config.js';
 import { parse, paymentInput, dateFilter, signatureValid } from '../src/payment-domain.js';
 import ExcelJS from 'exceljs';
@@ -26,10 +27,10 @@ test('payment validation rejects fractional paise, invalid dates and forged sign
 });
 
 test('sales, instalments, approvals, own-only access, refunds and signed webhooks', { timeout: 120000 }, async () => {
-  const mongo = await MongoMemoryServer.create(); let server; const oldSecret = config.razorpayWebhookSecret; const oldKey = config.razorpayKeyId; const oldKeySecret = config.razorpayKeySecret; const originalFetch = globalThis.fetch;
+  const database = await createMySqlFixture(); let server; const oldSecret = config.razorpayWebhookSecret; const oldKey = config.razorpayKeyId; const oldKeySecret = config.razorpayKeySecret; const originalFetch = globalThis.fetch;
   try {
     config.razorpayWebhookSecret = 'test-webhook-secret'; config.razorpayKeyId = '';
-    await mongoose.connect(mongo.getUri()); await Promise.all([Payment.init(), PaymentSale.init()]);
+    await connectMySql(database.uri); await Promise.all([Payment.init(), PaymentSale.init()]);
     const admin = await User.create({ name: 'Admin', email: 'payment-admin@test.invalid', passwordHash: 'fixture', role: 'admin' });
     const salesperson = await User.create({ name: 'Sales', email: 'payment-sales@test.invalid', passwordHash: 'fixture', role: 'sales' });
     const other = await User.create({ name: 'Other sales', email: 'payment-other@test.invalid', passwordHash: 'fixture', role: 'sales' });
@@ -176,6 +177,21 @@ test('sales, instalments, approvals, own-only access, refunds and signed webhook
     const ownExport = await fetch(base + '/sales/export.xlsx', { headers: { Authorization: `Bearer ${jwt.sign({ id: salesperson.id, role: 'sales' }, config.jwtSecret)}` } });
     const ownWorkbook = new ExcelJS.Workbook(); await ownWorkbook.xlsx.load(Buffer.from(await ownExport.arrayBuffer()));
     assert.equal(ownWorkbook.getWorksheet('Sales').rowCount, 3);
+    const product = await Product.create({ name: 'Hydraulic lift', model: 'HL-1', price: 100, stock: 1 });
+    const adminOptions = await call(admin, '/payment-options');
+    assert.ok(adminOptions.data.products.some(item => item._id === product.id));
+    assert.ok(adminOptions.data.staff.some(person => person._id === admin.id && person.role === 'admin'));
+    assert.ok(adminOptions.data.staff.some(person => person._id === salesperson.id && person.role === 'sales'));
+    const directSale = { ...saleBody, requestId: randomUUID(), salespersonId: admin.id, productId: product.id, product: undefined };
+    assert.equal((await call(salesperson, '/sales', 'POST', directSale)).status, 403);
+    const recordedByAdmin = await call(admin, '/sales', 'POST', directSale);
+    assert.equal(recordedByAdmin.status, 201, recordedByAdmin.data.message);
+    assert.equal(recordedByAdmin.data.salespersonId, admin.id);
+    assert.equal(recordedByAdmin.data.productId, product.id);
+    assert.match(recordedByAdmin.data.product, /Hydraulic lift.*HL-1/);
+    const adminListed = await call(admin, '/sales');
+    assert.equal(adminListed.data.items.find(item => item._id === recordedByAdmin.data._id).salespersonId.name, admin.name);
+    assert.equal((await call(salesperson, '/sales')).data.total, 2);
 
-  } finally { globalThis.fetch = originalFetch; config.razorpayWebhookSecret = oldSecret; config.razorpayKeyId = oldKey; config.razorpayKeySecret = oldKeySecret; if (server) await new Promise(r => server.close(r)); await mongoose.disconnect(); await mongo.stop(); }
+  } finally { globalThis.fetch = originalFetch; config.razorpayWebhookSecret = oldSecret; config.razorpayKeyId = oldKey; config.razorpayKeySecret = oldKeySecret; if (server) await new Promise(r => server.close(r)); await disconnectMySql(); await database.stop(); }
 });

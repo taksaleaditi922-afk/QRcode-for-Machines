@@ -1,10 +1,10 @@
-﻿import test from 'node:test';
+import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import express from 'express';
-import mongoose from 'mongoose';
 import jwt from 'jsonwebtoken';
-import {MongoMemoryServer} from 'mongodb-memory-server';
+import { createMySqlFixture } from './mysql-fixture.js';
+import { connectMySql, disconnectMySql } from '../src/mysql-database.js';
 import router from '../src/customer-visit-routes.js';
 import {CustomerVisit} from '../src/customer-visit-model.js';
 import {AttendanceProfile} from '../src/attendance-models.js';
@@ -12,9 +12,9 @@ import {User,Engineer,EngineerAttendanceRecord} from '../src/models.js';
 import {SalesCustomer} from '../src/sales-models.js';
 import {config} from '../src/config.js';
 test('customer visits require GPS/selfies, isolate employees, enforce assigned sites and handle concurrent retries',{timeout:120000},async()=>{
- const mongo=await MongoMemoryServer.create();let server;
+ const database=await createMySqlFixture();let server;
  try{
- await mongoose.connect(mongo.getUri());await CustomerVisit.init();
+ await connectMySql(database.uri);await CustomerVisit.init();
  const admin=await User.create({name:'Admin',email:'visit-admin@test.invalid',role:'admin',passwordHash:'fixture'}),sales=await User.create({name:'Sales',email:'visit-sales@test.invalid',role:'sales',passwordHash:'fixture'}),other=await User.create({name:'Other',email:'visit-other@test.invalid',role:'sales',passwordHash:'fixture'}),doc=await Engineer.create({name:'Engineer',mobile:'9000000093'}),engineer={id:doc.id,role:'engineer'};
  const customer=await SalesCustomer.create({name:'Visit workshop',mobile:'9000000094',address:'Thane',location:{latitude:19.27,longitude:72.96}});
  const app=express();app.use(express.json());app.use(router);app.use((e,_req,res,_next)=>res.status(e.status||500).json({message:e.message}));server=await new Promise(resolve=>{const s=app.listen(0,'127.0.0.1',()=>resolve(s));});
@@ -33,5 +33,5 @@ test('customer visits require GPS/selfies, isolate employees, enforce assigned s
  assert.equal((await call(admin,'/')).data.total,2);assert.equal(await EngineerAttendanceRecord.countDocuments(),0);
  const exported=await fetch(`http://127.0.0.1:${server.address().port}/export.xlsx`,{headers:{Authorization:'Bearer '+jwt.sign({id:admin.id,role:'admin'},config.jwtSecret)}});assert.equal(exported.status,200);assert.ok((await exported.arrayBuffer()).byteLength>1000);
  assert.equal((await call(admin,'/?from=2026-02-30')).status,422);
- }finally{if(server)await new Promise(resolve=>server.close(resolve));await mongoose.disconnect();await mongo.stop();}
+ }finally{if(server)await new Promise(resolve=>server.close(resolve));await disconnectMySql();await database.stop();}
 });

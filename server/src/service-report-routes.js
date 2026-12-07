@@ -1,3 +1,4 @@
+import { addServiceTemplateSheet } from './service-report-template.js';
 import { Router } from 'express';
 import mongoose from 'mongoose';
 import ExcelJS from 'exceljs';
@@ -27,6 +28,7 @@ router.get('/export.xlsx',asyncHandler(async(req,res)=>{
  sheet.columns=columns.map(([header,key,width])=>({header,key,width}));sheet.views=[{state:'frozen',ySplit:1}];
  for(const row of rows){const report=row.serviceReport;sheet.addRow({submitted:new Date(report.submittedAt).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'}),ticket:row.ticketNumber,customer:row.customer?.name,engineer:report.submittedByName||row.assignedEngineer?.name,type:report.reportType,status:row.status,product:ticketProductText(row,'productName'),serial:ticketProductText(row,'productNumber'),model:ticketProductText(row,'model'),issue:row.issueCategory,report:report.reportText,state:report.state,district:report.district,city:report.city,pin:report.pinCode,latitude:report.location?.latitude,longitude:report.location?.longitude,selfie:report.attendancePhoto?.url});}
  sheet.getRow(1).font={bold:true};sheet.autoFilter={from:'A1',to:'R1'};
+ addServiceTemplateSheet(book, rows);
  res.set('Content-Type','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet').set('Content-Disposition','attachment; filename="service-reports.xlsx"');await book.xlsx.write(res);res.end();
 }));
 export default router;

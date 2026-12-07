@@ -1,3 +1,4 @@
+import { accessFor } from './access-control.js';
 import { Router } from 'express';
 import mongoose from 'mongoose';
 import multer from 'multer';
@@ -24,10 +25,18 @@ router.use(authenticate, asyncHandler(async (req, _res, next) => {
   const person = req.user.role === 'engineer' ? await Engineer.findOne({ _id: req.user.id, active: true }) : await User.findById(req.user.id);
   const role = req.user.role === 'engineer' ? 'engineer' : person?.role;
   if (!person || !['admin', 'engineer', 'sales'].includes(role)) throw fail('Finance access is not available for this account.', 403);
-  req.actor = { id: person.id, name: person.name, role }; next();
+  req.actor = { id: person.id, name: person.name, role };
+  const access = await accessFor(req.actor);
+  req.showRevenue = access['finance.revenue'] !== 'hidden';
+  req.claimAccess = access['finance.claims'];
+  next();
 }));
 const admin = (req, _res, next) => req.actor.role === 'admin' ? next() : next(fail('Admin access required.', 403));
-const claimant = (req, _res, next) => ['engineer', 'sales'].includes(req.actor.role) ? next() : next(fail('Expense claims must be submitted from an engineer or salesperson account.', 403));
+const claimant = (req, _res, next) => {
+  if (!['engineer', 'sales'].includes(req.actor.role)) return next(fail('Expense claims must be submitted from an engineer or salesperson account.', 403));
+  if (req.claimAccess !== 'edit') return next(fail('Expense claim submission is disabled for your account.', 403));
+  next();
+};
 async function staffList() {
   const [engineers, sales] = await Promise.all([Engineer.find({ deletedAt: null }).select('name active'), User.find({ role: 'sales', deletedAt: null, active: { $ne: false } }).select('name')]);
   return [...engineers.map(e => ({ key: `engineer:${e.id}`, name: e.name, role: 'engineer', active: e.active })), ...sales.map(u => ({ key: `sales:${u.id}`, name: u.name, role: 'sales', active: true }))];
@@ -63,8 +72,22 @@ async function mutate(req, action, apply, requestId = req.body?.requestId) {
   }
   throw fail('These records changed concurrently. Refresh and retry.', 409);
 }
-function view(account) {
-  return { ...account, receipts: account.receipts.map(({ filename, ...r }) => r), advances: account.advances.map(a => advanceBalance(account, a)), summary: financeSummary(account) };
+function view(account, req) {
+  const output = { ...account, canSubmitClaims: req.claimAccess === 'edit', receipts: account.receipts.map(({ filename, ...r }) => r), advances: account.advances.map(a => advanceBalance(account, a)), summary: financeSummary(account) };
+  if (req.claimAccess === 'hidden') {
+    delete output.claims;
+    delete output.receipts;
+    output.events = (output.events || []).filter(event => !/^(claim|receipt)\./.test(event.action));
+  }
+  if (!req.showRevenue) {
+    delete output.revenues;
+    output.events = (output.events || []).filter(event => !event.action.startsWith('revenue.'));
+    redactRevenue(output.summary);
+  }
+  return output;
+}
+function redactRevenue(summary) {
+  for (const key of ['billedRevenue', 'collectedRevenue', 'contribution']) delete summary[key];
 }
 async function links(req) {
   const customerType = req.body.customerType;
@@ -121,7 +144,7 @@ router.get('/pending-claims', admin, asyncHandler(async (req, res) => {
   res.set('Cache-Control', 'private, no-store');
   res.json({ items: (result?.items || []).map(item => ({ ...item, staff: `${item.role}:${item.person}` })), total: result?.totals[0]?.count || 0, amount: result?.totals[0]?.amount || 0, page, limit });
 }));
-router.get('/account', asyncHandler(async (req, res) => { const t = await target(req); const doc = await FinanceAccount.findOne(keyFilter(t)); res.json(view(doc?.toObject() || empty(t))); }));
+router.get('/account', asyncHandler(async (req, res) => { const t = await target(req); const doc = await FinanceAccount.findOne(keyFilter(t)); res.json(view(doc?.toObject() || empty(t), req)); }));
 router.get('/summary', asyncHandler(async (req, res) => {
   const from = validDate(req.query.from || todayIST().slice(0, 7) + '-01'); const to = validDate(req.query.to || todayIST()); if (from > to) throw fail('From date must be before To date.');
   let accounts;
@@ -132,6 +155,7 @@ router.get('/summary', asyncHandler(async (req, res) => {
   } else { const t = await target(req); const doc = await FinanceAccount.findOne(keyFilter(t)); accounts = [doc?.toObject() || empty(t)]; }
   const rows = accounts.map(a => financeSummary(a, from, to));
   const totals = rows.reduce((total, row) => { for (const field of ['claimed', 'pending', 'approvedExpenses', 'billedRevenue', 'collectedRevenue', 'contribution', 'outstandingAdvance', 'overdueCount']) total[field] = (total[field] || 0) + row[field]; return total; }, { claimed: 0, pending: 0, approvedExpenses: 0, billedRevenue: 0, collectedRevenue: 0, contribution: 0, outstandingAdvance: 0, overdueCount: 0 });
+  if (!req.showRevenue) { rows.forEach(redactRevenue); redactRevenue(totals); }
   res.json({ from, to, rows, totals });
 }));
 router.post('/receipts', claimant, upload.single('file'), asyncHandler(async (req, res) => {
@@ -143,6 +167,7 @@ router.post('/receipts', claimant, upload.single('file'), asyncHandler(async (re
   res.status(201).json({ id: receipt._id, originalName: receipt.originalName, mime });
 }));
 router.get('/receipts/:id', asyncHandler(async (req, res) => {
+  if (req.claimAccess === 'hidden') throw fail('Expense receipts are hidden for this account.', 403);
   const t = await target(req); const account = await FinanceAccount.findOne(keyFilter(t)); const receipt = account?.receipts.id(validId(req.params.id)); if (!receipt) throw fail('Receipt not found.', 404);
   res.set('Cache-Control', 'private, no-store'); res.type(receipt.mime); res.set('Content-Disposition', `inline; filename="${receipt.filename}"`); res.sendFile(join(receiptDir, receipt.filename));
 }));
@@ -158,7 +183,7 @@ router.post('/claims', claimant, asyncHandler(async (req, res) => {
     if (advance && date < advance.date) throw fail('Expense date cannot precede its advance.');
     const claim = { _id: oid(), ...linked, date, amount, category: req.body.category, from, to, purpose, advance: advance?._id, receipts: ids, status: 'Pending', approvedAmount: 0, submittedAt: new Date() };
     a.claims.push(claim); return { id: claim._id, detail: `${claim.category} claim submitted` };
-  }); res.status(201).json(view(account));
+  }); res.status(201).json(view(account, req));
 }));
 router.post('/claims/:id/review', admin, asyncHandler(async (req, res) => {
   if (!['Approved', 'Rejected'].includes(req.body.status)) throw fail('Choose Approve or Reject.');
@@ -168,27 +193,27 @@ router.post('/claims/:id/review', admin, asyncHandler(async (req, res) => {
     const amount = req.body.status === 'Approved' ? paise(req.body.approvedAmount) : 0; if (amount > claim.amount) throw fail('Approved amount cannot exceed claimed amount.');
     if (amount < claim.amount && !note) throw fail('Explain a partial approval or rejection.');
     Object.assign(claim, { status: req.body.status, approvedAmount: amount, reviewNote: note, reviewedBy: req.actor.name, reviewedAt: new Date() }); return { id: claim._id, detail: `Claim ${claim.status.toLowerCase()}` };
-  }); res.json(view(account));
+  }); res.json(view(account, req));
 }));
 router.post('/advances', admin, asyncHandler(async (req, res) => {
   const amount = paise(req.body.amount); const date = validDate(req.body.date); const dueDate = validDate(req.body.dueDate, 'Settlement due date'); if (dueDate < date || date > todayIST()) throw fail('Check issue date and settlement due date.');
   const destination = text(req.body.destination, 'Destination', true, 200); const purpose = text(req.body.purpose, 'Purpose');
-  const account = await mutate(req, 'advance.issue', a => { const advance = { _id: oid(), amount, date, dueDate, destination, purpose, issuedBy: req.actor.name, returns: [] }; a.advances.push(advance); return { id: advance._id, detail: `Advance issued for ${destination}` }; }); res.status(201).json(view(account));
+  const account = await mutate(req, 'advance.issue', a => { const advance = { _id: oid(), amount, date, dueDate, destination, purpose, issuedBy: req.actor.name, returns: [] }; a.advances.push(advance); return { id: advance._id, detail: `Advance issued for ${destination}` }; }); res.status(201).json(view(account, req));
 }));
 router.post('/advances/:id/return', admin, asyncHandler(async (req, res) => {
   const amount = paise(req.body.amount); const date = validDate(req.body.date); const reference = text(req.body.reference, 'Return receipt/reference', true, 150);
-  const account = await mutate(req, 'advance.return', a => { const advance = a.advances.find(v => String(v._id) === req.params.id); if (!advance) throw fail('Advance not found.', 404); if (date < advance.date || date > todayIST()) throw fail('Check the return date.'); if (amount > advanceBalance(a, advance).outstanding) throw fail('Return exceeds the outstanding advance balance.'); advance.returns.push({ amount, date, reference, recordedBy: req.actor.name }); return { id: advance._id, detail: 'Unspent advance returned' }; }); res.json(view(account));
+  const account = await mutate(req, 'advance.return', a => { const advance = a.advances.find(v => String(v._id) === req.params.id); if (!advance) throw fail('Advance not found.', 404); if (date < advance.date || date > todayIST()) throw fail('Check the return date.'); if (amount > advanceBalance(a, advance).outstanding) throw fail('Return exceeds the outstanding advance balance.'); advance.returns.push({ amount, date, reference, recordedBy: req.actor.name }); return { id: advance._id, detail: 'Unspent advance returned' }; }); res.json(view(account, req));
 }));
 router.post('/advances/:id/remind', admin, asyncHandler(async (req, res) => {
-  const account = await mutate(req, 'advance.remind', a => { const advance = a.advances.find(v => String(v._id) === req.params.id); if (!advance) throw fail('Advance not found.', 404); if (!advanceBalance(a, advance).outstanding) throw fail('This advance has no outstanding balance.'); advance.lastRemindedAt = new Date(); return { id: advance._id, detail: 'In-app settlement reminder sent' }; }); res.json(view(account));
+  const account = await mutate(req, 'advance.remind', a => { const advance = a.advances.find(v => String(v._id) === req.params.id); if (!advance) throw fail('Advance not found.', 404); if (!advanceBalance(a, advance).outstanding) throw fail('This advance has no outstanding balance.'); advance.lastRemindedAt = new Date(); return { id: advance._id, detail: 'In-app settlement reminder sent' }; }); res.json(view(account, req));
 }));
 router.post('/revenues', admin, asyncHandler(async (req, res) => {
   const amount = paise(req.body.amount); const date = validDate(req.body.date); if (date > todayIST()) throw fail('Revenue date cannot be in the future.'); const linked = await links(req); const reference = text(req.body.reference, 'Unique invoice reference', true, 150).toUpperCase(); const description = text(req.body.description, 'Description');
   if (!['Billed', 'Collected'].includes(req.body.status)) throw fail('Choose Billed or Collected.');
   const collectedDate = req.body.status === 'Collected' ? validDate(req.body.collectedDate || date) : undefined; if (collectedDate && (collectedDate < date || collectedDate > todayIST())) throw fail('Check collection date.');
-  const account = await mutate(req, 'revenue.record', a => { if (a.revenues.some(r => r.reference === reference)) throw fail('This invoice reference is already recorded.', 409); const revenue = { _id: oid(), ...linked, amount, date, reference, description, status: req.body.status, collectedDate, recordedBy: req.actor.name }; a.revenues.push(revenue); return { id: revenue._id, detail: `Revenue recorded: ${reference}` }; }); res.status(201).json(view(account));
+  const account = await mutate(req, 'revenue.record', a => { if (a.revenues.some(r => r.reference === reference)) throw fail('This invoice reference is already recorded.', 409); const revenue = { _id: oid(), ...linked, amount, date, reference, description, status: req.body.status, collectedDate, recordedBy: req.actor.name }; a.revenues.push(revenue); return { id: revenue._id, detail: `Revenue recorded: ${reference}` }; }); res.status(201).json(view(account, req));
 }));
 router.post('/revenues/:id/collect', admin, asyncHandler(async (req, res) => {
-  const date = validDate(req.body.date); const account = await mutate(req, 'revenue.collect', a => { const r = a.revenues.find(r => String(r._id) === req.params.id); if (!r) throw fail('Revenue record not found.', 404); if (r.status === 'Collected') throw fail('Revenue is already collected.', 409); if (date < r.date || date > todayIST()) throw fail('Check collection date.'); r.status = 'Collected'; r.collectedDate = date; return { id: r._id, detail: `Invoice collected: ${r.reference}` }; }); res.json(view(account));
+  const date = validDate(req.body.date); const account = await mutate(req, 'revenue.collect', a => { const r = a.revenues.find(r => String(r._id) === req.params.id); if (!r) throw fail('Revenue record not found.', 404); if (r.status === 'Collected') throw fail('Revenue is already collected.', 409); if (date < r.date || date > todayIST()) throw fail('Check collection date.'); r.status = 'Collected'; r.collectedDate = date; return { id: r._id, detail: `Invoice collected: ${r.reference}` }; }); res.json(view(account, req));
 }));
 export default router;

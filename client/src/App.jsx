@@ -1,4 +1,13 @@
+import BrandLogo from './BrandLogo.jsx';
+import { InstallationRequestsAdmin } from './InstallationRequests.jsx';
+import ProductInvoiceDetails from './customer/ProductWarranty.jsx';
+import { CommissioningCertificate, newCertificate, SavedCommissioningCertificate } from './CommissioningCertificate.jsx';
+import { InstallationLists, ResourceLinks, uploadResource } from './ProductResources.jsx';
+import EngineerServiceReport from './EngineerServiceReport.jsx';
+import { loadTrackedTicket } from './ticket-tracking.js';
 import MobileAdminNav from './components/MobileAdminNav.jsx';
+import { createRequestId } from './request-id.js';
+import { signInForInstallation, openInstallationSession } from './engineer-installation-login.js';
 import { Fragment } from 'react';
 import HrSidebar from './features/hr/HrSidebar.jsx';
 import HrRoutes from './features/hr/HrRoutes.jsx';
@@ -11,11 +20,10 @@ import CompanyEntry, { CompanyQr } from './CompanyEntry.jsx';
 import CustomerCategories from './CustomerCategories.jsx';
 import EngineerMenu from './EngineerMenu.jsx';
 import { captureLocation } from './location.js';
-import CameraSelfie from './CameraSelfie.jsx';
 import ServiceTicketForm from './ServiceTicketForm.jsx';
 import EmployeeDeleteButton from './EmployeeDeleteButton.jsx';
 import { ticketProductText } from './ticket-products.js';
-import { hasInstallationLocation } from './installation-form.js';
+import { hasInstallationLocation, installationCustomerLocation } from './installation-form.js';
 import CustomerVerification from './qr/CustomerVerification.jsx';
 import ScanDetails from './qr/ScanDetails.jsx';
 import CustomerAccount from './CustomerAccount.jsx';
@@ -30,13 +38,13 @@ import FieldPortal, { SalesLogin } from './FieldPortal.jsx';
 import SalesWorkspace from './SalesWorkspace.jsx';
 import { lazy, Suspense, useEffect } from 'react';
 import { Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { Activity, ArrowDownLeft, ArrowRight, ArrowUpRight, BadgeCheck, Bell, Camera, Check, ChevronDown, CircleHelp, ClipboardList, Cog, Download, Factory, FileSpreadsheet, FileText, Gauge, LifeBuoy, LoaderCircle, LogOut, MapPin, Menu, Moon, Plus, QrCode, Search, ShieldCheck, Smartphone, Trash2, Users, Wrench, X } from 'lucide-react';
+import { Activity, ArrowDownLeft, ArrowRight, ArrowUpRight, BadgeCheck, Bell, Camera, Check, ChevronDown, CircleHelp, ClipboardList, Download, Factory, FileSpreadsheet, FileText, Gauge, LifeBuoy, LoaderCircle, LogOut, MapPin, Menu, Moon, Plus, QrCode, Search, ShieldCheck, Smartphone, Trash2, Users, Wrench, X } from 'lucide-react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { downloadFile, request, uploadImage, uploadInvoice } from './api.js';
 import { brand } from './brand.js';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 
 const Dashboard = lazy(() => Promise.resolve({ default: AdminApp }));
 const ticketDate = value => value ? new Date(value).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' }) : '?';
@@ -44,7 +52,7 @@ const ticketTime = value => value ? new Date(value).toLocaleTimeString('en-IN', 
 const machineCodePattern = /^[a-z\d]+$/i;
 
 function Brand({ light = false }) {
-  return <div className={`brand ${light ? 'brand-light' : ''}`}><span className="brand-icon"><Cog size={21} strokeWidth={2.3} /><span /></span><span className="brand-copy"><b>{brand.name}</b><small>MOBILITY &amp; MACHINE CARE</small></span></div>;
+  return <div className="brand"><BrandLogo plaque={light} /></div>;
 }
 
 function PageLoader() { return <div className="page-loader"><LoaderCircle className="spin" size={28} /><span>Preparing your workspace…</span></div>; }
@@ -68,6 +76,7 @@ export default function App() {
     <Route path="/engineer/nearby" element={<Navigate to="/engineer" replace />} />
     <Route path="/sales/expenses" element={<FieldPortal expenses />} />
     <Route path="/engineer/customers" element={<FieldPortal engineer />} />
+    <Route path="/engineer/product-resources" element={<FieldPortal engineer productResources />} />
     <Route path="/engineer/installation" element={<FieldPortal engineer installation />} />
     <Route path="/engineer/assignments" element={<FieldPortal engineer assignments />} />
     <Route path="/engineer/attendance" element={<FieldPortal engineer attendance />} />
@@ -77,6 +86,7 @@ export default function App() {
     <Route path="/m/:machineCode/customer" element={<MachinePage customerPortal />} />
     <Route path="/m/:machineCode/engineer" element={<MachinePage engineerPortal />} />
     <Route path="/engineer" element={<EngineerTicketPortal />} />
+    <Route path="/engineer/login" element={<EngineerTicketPortal key="engineer-login" requireSignIn />} />
     <Route path="/engineer/:machineCode" element={<MachinePage engineerPortal />} />
     <Route path="/track/:ticketNumber" element={<TicketTracker />} />
     <Route path="/admin/*" element={<Dashboard />} />
@@ -121,7 +131,7 @@ function CustomerAppHome() {
         {error && <div id="machine-code-error" className="alert-error" role="alert">{error}</div>}
         <button className="button button-primary button-full"><QrCode size={17} /> Continue to machine care <ArrowRight size={16} /></button>
       </form>
-      <nav className="portal-login-links"><Link to="/login">Admin login</Link><Link to="/sales/login">Salesperson login</Link><Link to="/engineer">Engineer login</Link></nav><div className="privacy-note"><Smartphone size={15} /> Scanning your machine's QR code opens its customer care page directly.</div>
+      <nav className="portal-login-links"><Link to="/login">Admin login</Link><Link to="/sales/login">Salesperson login</Link><Link to="/engineer/login">Engineer login</Link></nav><div className="privacy-note"><Smartphone size={15} /> Scanning your machine's QR code opens its customer care page directly.</div>
       {installPrompt
         ? <button type="button" className="button button-soft button-full" onClick={installApp}>Install customer app</button>
         : <p className="muted install-hint">To add this app to your home screen, use your browser menu and choose “Install app” or “Add to Home Screen”.</p>}
@@ -131,6 +141,7 @@ function CustomerAppHome() {
 
 function Login() {
   const navigate = useNavigate();
+  const sessionExpired = new URLSearchParams(useLocation().search).has('expired');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const form = useForm({ defaultValues: { email: '', password: '' } });
@@ -146,15 +157,15 @@ function Login() {
   return <main className="login-page">
     <section className="login-visual">
       <Brand light />
-      <div className="visual-copy"><span className="eyebrow">VE R MOBILITY SOLUTIONS</span><h1>Keeping your<br />workshop moving.</h1><p>Expert installation and dependable after-sales care for the equipment your business relies on.</p><div className="visual-stat"><span className="stat-mark"><Activity size={18} /></span><span><strong>Support at every step</strong><small>Installation, registration and service</small></span><span className="stat-live"><i /> HERE TO HELP</span></div></div>
-      <div className="visual-foot"><span>01 / SERVICE PLATFORM</span><span>EST. 2024&nbsp;&nbsp; · &nbsp;&nbsp;INDIA</span></div>
+      <div className="visual-copy"><span className="eyebrow">Equipment support</span><h1>Keeping your workshop moving.</h1><p>Expert installation and dependable after-sales care for the equipment your business relies on.</p></div>
     </section>
     <section className="login-side">
       <div className="mobile-brand"><Brand /></div>
-      <div className="login-card"><div className="login-badge"><ShieldCheck size={20} /></div><span className="eyebrow">TEAM PORTAL</span><h2>Welcome back</h2><p className="muted">Sign in to your operations workspace.</p>
-        <nav className="portal-login-links"><Link to="/sales/login">Salesperson login</Link><Link to="/engineer">Engineer login</Link></nav><form onSubmit={form.handleSubmit(submit)} className="form-stack">
+      <div className="login-card"><span className="eyebrow">Team portal</span><h2>Welcome back</h2><p className="muted">Sign in to manage sales, service and installations.</p>
+        <nav className="portal-login-links"><Link to="/sales/login">Salesperson login</Link><Link to="/engineer/login">Engineer login</Link></nav><form onSubmit={form.handleSubmit(submit)} className="form-stack">
           <label className="field-label">Work email<input {...form.register('email', { required: 'Enter your work email.' })} type="email" autoComplete="username" placeholder="you@company.com" /><small className="field-error">{form.formState.errors.email?.message}</small></label>
           <label className="field-label">Password<input {...form.register('password', { required: 'Enter your password.' })} type="password" autoComplete="current-password" placeholder="Your password" /><small className="field-error">{form.formState.errors.password?.message}</small></label>
+          {sessionExpired && !error && <div className="info-note" role="status">Your session expired. Sign in to reopen your dashboard.</div>}
           {error && <div className="alert-error">{error}</div>}
           <button className="button button-primary button-full" disabled={busy}>{busy ? <LoaderCircle size={17} className="spin" /> : 'Sign in to workspace'} {!busy && <ArrowRight size={17} />}</button>
         </form><div className="secure-note"><ShieldCheck size={14} /> Secure, role-based access for your team</div>
@@ -164,45 +175,23 @@ function Login() {
   </main>;
 }
 
-function EngineerTicketPortal() {
+function EngineerTicketPortal({ requireSignIn = false }) {
+  const selectedServiceTicket = new URLSearchParams(useLocation().search).get('ticket');
   const navigate = useNavigate(); const returnTo = safeReturnTo(new URLSearchParams(window.location.search).get('returnTo'));
   const [mobile, setMobile] = useState('');
   const [password, setPassword] = useState('');
   const [engineer, setEngineer] = useState(() => {
+    if (requireSignIn) return null;
     try { return JSON.parse(localStorage.getItem('engineer-user')); } catch { return null; }
   });
-  const [token, setToken] = useState(() => localStorage.getItem('engineer-token') || '');
+  const [token, setToken] = useState(() => requireSignIn ? '' : localStorage.getItem('engineer-token') || '');
   const [verifiedToken, setVerifiedToken] = useState('');
   const verifiedEngineer = Boolean(token && verifiedToken === token);
   const [tickets, setTickets] = useState([]);
   const [notes, setNotes] = useState({});
-  const [reports, setReports] = useState({});
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
-  const emptyReport = {
-    reportType: 'Service',
-    trainingRecipientName: '',
-    trainingRecipientMobile: '',
-    managerName: '',
-    managerMobile: '',
-    ownerName: '',
-    ownerMobile: '',
-    mechanicName: '',
-    mechanicMobile: '',
-    state: '',
-    district: '',
-    city: '',
-    pinCode: '',
-    location: null,
-    attendanceFile: null,
-    reportText: ''
-  };
-
-  function updateReport(ticketId, updates) {
-    setReports((current) => ({ ...current, [ticketId]: { ...emptyReport, ...current[ticketId], ...updates } }));
-  }
-
   const loadTickets = useCallback(async (authToken) => {
     const data = await request('/engineer/tickets', { headers: { Authorization: `Bearer ${authToken}` } });
     setTickets(data.items); setVerifiedToken(authToken);
@@ -221,6 +210,12 @@ function EngineerTicketPortal() {
       }
     });
   }, [token, loadTickets]);
+  useEffect(() => {
+    if (!token) return;
+    const refresh = () => loadTickets(token).catch(() => {});
+    const timer = setInterval(refresh, 15000); window.addEventListener('focus', refresh);
+    return () => { clearInterval(timer); window.removeEventListener('focus', refresh); };
+  }, [token, loadTickets]);
 
   useEffect(() => {
     if (!token || !returnTo) return;
@@ -228,6 +223,9 @@ function EngineerTicketPortal() {
     request('/field/session', { headers: { Authorization: `Bearer ${token}` }, signal: c.signal }).then(data => { if (data.user.role === 'engineer') navigate(returnTo, { replace: true }); }).catch(() => {});
     return () => c.abort();
   }, [token, returnTo, navigate]);
+  useEffect(() => {
+    if (selectedServiceTicket && tickets.length) document.getElementById('service-ticket-' + selectedServiceTicket)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  }, [selectedServiceTicket, tickets.length]);
   async function signInEngineer(event) {
     event.preventDefault();
     setBusy(true); setError('');
@@ -237,7 +235,8 @@ function EngineerTicketPortal() {
       localStorage.setItem('engineer-user', JSON.stringify(data.user));
       setEngineer(data.user);
       setToken(data.token);
-      localStorage.setItem('vr1-active-role', 'engineer'); if (returnTo) navigate(returnTo, { replace: true });
+      localStorage.setItem('vr1-active-role', 'engineer');
+      if (returnTo || requireSignIn) navigate(returnTo || '/engineer', { replace: true });
       setPassword('');
       setNotice('');
     } catch (exception) { setError(exception.message); }
@@ -259,57 +258,14 @@ function EngineerTicketPortal() {
     finally { setBusy(false); }
   }
 
-  async function getReportLocation(ticket) {
+  async function submitServiceReport(ticket, values) {
     setBusy(true); setError(''); setNotice('');
     try {
-      const { latitude, longitude } = await captureLocation();
-      updateReport(ticket._id, { location: { latitude, longitude }, latitude, longitude });
-      try {
-        const address = await request('/field/location/reverse?' + new URLSearchParams({ latitude, longitude }), { headers: { Authorization: 'Bearer ' + token } });
-        updateReport(ticket._id, Object.fromEntries(['state', 'district', 'city', 'pinCode'].filter(key => address[key]).map(key => [key, address[key]])));
-        setNotice('GPS and available state, district, city and PIN code filled. Please verify the details.');
-      } catch (e) { setError('GPS captured, but address lookup failed: ' + e.message + ' Enter the address details manually or retry.'); }
-    } catch (e) { setError(e.message); }
-    finally { setBusy(false); }
-  }
-
-  async function submitServiceReport(event, ticket) {
-    event.preventDefault();
-    const report = { ...emptyReport, ...reports[ticket._id] };
-    if (!report.location) {
-      setError('Capture your location before submitting the service report.');
-      return;
-    }
-    setBusy(true); setError(''); setNotice('');
-    try {
-      const attendancePhoto = await uploadImage(report.attendanceFile, token);
-      await request(`/engineer/tickets/${ticket._id}/report`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
-        body: JSON.stringify({
-          reportType: report.reportType,
-          trainingRecipientName: report.trainingRecipientName,
-          trainingRecipientMobile: report.trainingRecipientMobile,
-          managerName: report.managerName,
-          managerMobile: report.managerMobile,
-          ownerName: report.ownerName,
-          ownerMobile: report.ownerMobile,
-          mechanicName: report.mechanicName,
-          mechanicMobile: report.mechanicMobile,
-          state: report.state,
-          district: report.district,
-          city: report.city,
-          pinCode: report.pinCode,
-          latitude: report.location.latitude,
-          longitude: report.location.longitude,
-          reportText: report.reportText,
-          attendancePhoto
-        })
-      });
+      await request(`/engineer/tickets/${ticket._id}/report`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: JSON.stringify(values) });
       await loadTickets(token);
-      setNotice(`${ticket.ticketNumber} service report submitted.`);
-      setReports((current) => ({ ...current, [ticket._id]: emptyReport }));
-    } catch (exception) { setError(exception.message); }
+      setNotice(values.outcome === 'Resolved' ? `${ticket.ticketNumber} report saved and ticket resolved.` : `${ticket.ticketNumber} service report saved.`);
+      return true;
+    } catch (exception) { setError(exception.message); return false; }
     finally { setBusy(false); }
   }
 
@@ -328,68 +284,30 @@ function EngineerTicketPortal() {
         <label className="field-label">Password<input value={password} onChange={(event) => setPassword(event.target.value)} type="password" autoComplete="current-password" required /></label>
         {error && <div className="alert-error" role="alert">{error}</div>}
         {notice && <div className="info-note" role="status">{notice}</div>}
-        <button className="button button-primary button-full" disabled={busy || !mobile.trim() || !password}>{busy ? 'Signing in…' : 'Sign in and view assignments'} <ArrowRight size={16} /></button>
+        <button className="button button-primary button-full" disabled={busy || !mobile.trim() || !password}>{busy ? 'Signing in…' : 'Sign in as engineer'} <ArrowRight size={16} /></button>
       </form> : !verifiedEngineer ? <PageLoader /> : <div className="engineer-ticket-list">
 
         {error && <div className="alert-error" role="alert">{error}</div>}
         {notice && <div className="info-note" role="status">{notice}</div>}
-        {!tickets.length ? <div className="empty-state"><ClipboardList size={25} /><b>No assigned requests</b><span>New service calls assigned to you will appear here.</span></div> : tickets.map((ticket) => <article className="engineer-ticket" key={ticket._id}>
+        {!tickets.length ? <div className="empty-state"><ClipboardList size={25} /><b>No assigned requests</b><span>New service calls assigned to you will appear here.</span></div> : tickets.map((ticket) => <article className="engineer-ticket" id={'service-ticket-' + ticket.ticketNumber} key={ticket._id}>
           <div className="engineer-ticket-meta"><b>{ticket.ticketNumber}</b><StatusPill status={ticket.status} /></div>
           <h3>{ticket.issueCategory}{ticket.priority === 'High' ? ' · High priority' : ''}</h3>
           <p>{ticket.description}</p>
+          {ticket.hasComplaintVideo && <button type="button" className="button button-outline button-sm" onClick={() => downloadFile('/tickets/' + ticket._id + '/video', 'service-complaint', { headers: { Authorization: 'Bearer ' + token } }).catch(error => setError(error.message))}>Download complaint video</button>}
           <div className="engineer-ticket-machine"><b>{ticketProductText(ticket, 'productName')}</b><span>Product no.: {ticketProductText(ticket, 'productNumber')} · Model: {ticketProductText(ticket, 'model')}</span><span>Customer: {ticket.customer?.name || '—'} · {ticket.customer?.mobile || '—'}</span></div>
-          {ticket.serviceReport ? <section className="engineer-report-submitted">
-            <div className="engineer-report-heading"><FileText size={17} /><b>{ticket.serviceReport.reportType} report submitted</b></div>
-            <span>Training given to: {ticket.serviceReport.trainingRecipientName} · {ticket.serviceReport.trainingRecipientMobile}</span>
-            <span>{ticket.serviceReport.city}, {ticket.serviceReport.district}, {ticket.serviceReport.state} {ticket.serviceReport.pinCode}</span>
-            <p className="engineer-report-text">{ticket.serviceReport.reportText}</p>
-            <a href={ticket.serviceReport.attendancePhoto.url} target="_blank" rel="noreferrer">View attendance photo</a>
-          </section> : ticket.status !== 'Resolved' && ticket.status !== 'Closed' && <form className="engineer-service-report" onSubmit={(event) => submitServiceReport(event, ticket)}>
-            <div className="engineer-report-heading"><FileText size={17} /><b>Service report</b></div>
-            <div className="engineer-report-grid">
-              <label className="field-label">Report type<select required value={(reports[ticket._id] || emptyReport).reportType} onChange={(event) => updateReport(ticket._id, { reportType: event.target.value })}><option>Service</option><option>Installation</option></select></label>
-              <label className="field-label">Training given to — name<input required maxLength="120" value={(reports[ticket._id] || emptyReport).trainingRecipientName} onChange={(event) => updateReport(ticket._id, { trainingRecipientName: event.target.value })} /></label>
-              <label className="field-label">Training recipient — mobile<input required type="tel" inputMode="tel" pattern="\+?[0-9\s-]{10,16}" value={(reports[ticket._id] || emptyReport).trainingRecipientMobile} onChange={(event) => updateReport(ticket._id, { trainingRecipientMobile: event.target.value })} /></label>
-            </div>
-            <div className="engineer-report-grid">
-              <label className="field-label">Manager name<input required maxLength="120" value={(reports[ticket._id] || emptyReport).managerName} onChange={(event) => updateReport(ticket._id, { managerName: event.target.value })} /></label>
-              <label className="field-label">Manager number<input required type="tel" inputMode="tel" pattern="\+?[0-9\s-]{10,16}" value={(reports[ticket._id] || emptyReport).managerMobile} onChange={(event) => updateReport(ticket._id, { managerMobile: event.target.value })} /></label>
-              <label className="field-label">Owner name<input required maxLength="120" value={(reports[ticket._id] || emptyReport).ownerName} onChange={(event) => updateReport(ticket._id, { ownerName: event.target.value })} /></label>
-              <label className="field-label">Owner number<input required type="tel" inputMode="tel" pattern="\+?[0-9\s-]{10,16}" value={(reports[ticket._id] || emptyReport).ownerMobile} onChange={(event) => updateReport(ticket._id, { ownerMobile: event.target.value })} /></label>
-              <label className="field-label">Mechanic name<input required maxLength="120" value={(reports[ticket._id] || emptyReport).mechanicName} onChange={(event) => updateReport(ticket._id, { mechanicName: event.target.value })} /></label>
-              <label className="field-label">Mechanic number<input required type="tel" inputMode="tel" pattern="\+?[0-9\s-]{10,16}" value={(reports[ticket._id] || emptyReport).mechanicMobile} onChange={(event) => updateReport(ticket._id, { mechanicMobile: event.target.value })} /></label>
-            </div>
-            <div className="engineer-location-control">
-              <button type="button" className="button button-outline button-sm" disabled={busy} onClick={() => getReportLocation(ticket)}><MapPin size={15} />{busy ? 'Capturing GPS…' : 'Capture GPS location'}</button>
-              {reports[ticket._id]?.location && <small>GPS: {reports[ticket._id].location.latitude.toFixed(5)}, {reports[ticket._id].location.longitude.toFixed(5)}</small>}
-            </div>
-            <div className="engineer-report-grid">
-              <label className="field-label">State<input required maxLength="120" value={(reports[ticket._id] || emptyReport).state} onChange={(event) => updateReport(ticket._id, { state: event.target.value })} /></label>
-              <label className="field-label">District<input required maxLength="120" value={(reports[ticket._id] || emptyReport).district} onChange={(event) => updateReport(ticket._id, { district: event.target.value })} /></label>
-              <label className="field-label">City<input required maxLength="120" value={(reports[ticket._id] || emptyReport).city} onChange={(event) => updateReport(ticket._id, { city: event.target.value })} /></label>
-              <label className="field-label">PIN code<input required maxLength="12" value={(reports[ticket._id] || emptyReport).pinCode} onChange={(event) => updateReport(ticket._id, { pinCode: event.target.value })} /></label>
-            </div>
-            <div className="engineer-report-grid">
-              <label className="field-label">Attendance geo-tag photo<input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" required onChange={(event) => updateReport(ticket._id, { attendanceFile: event.target.files[0] || null })} /></label>
-            </div>
-            <label className="field-label">Service report <span className="optional">REQUIRED</span><textarea rows="5" maxLength="5000" required placeholder="Write the service report here" value={(reports[ticket._id] || emptyReport).reportText} onChange={(event) => updateReport(ticket._id, { reportText: event.target.value })} /></label>
-            <button type="submit" className="button button-primary button-full" disabled={busy || !reports[ticket._id]?.location}>{busy ? 'Submitting report…' : <>Submit service report <Check size={15} /></>}</button>
-          </form>}
-          {ticket.status !== 'Resolved' && ticket.status !== 'Closed' && <>
-            <label className="field-label">Progress note <span className="optional">OPTIONAL</span><textarea rows="2" maxLength="2000" placeholder="Add a note for the service team" value={notes[ticket._id] || ''} onChange={(event) => setNotes((current) => ({ ...current, [ticket._id]: event.target.value }))} /></label>
-            <div className="engineer-ticket-actions">
-              {ticket.status !== 'In Progress' && <button type="button" className="button button-outline" disabled={busy} onClick={() => updateStatus(ticket, 'In Progress')}>Start work</button>}
-              <button type="button" className="button button-primary" disabled={busy} onClick={() => updateStatus(ticket, 'Resolved')}>Mark resolved <Check size={15} /></button>
-            </div>
-          </>}
+          {ticket.status !== 'Resolved' && ticket.status !== 'Closed' ? <>
+            {ticket.status !== 'In Progress' && <button type="button" className="button button-outline button-sm" disabled={busy} onClick={() => updateStatus(ticket, 'In Progress')}>Start work</button>}
+            <EngineerServiceReport key={ticket._id} ticket={ticket} token={token} busy={busy} onSubmit={values => submitServiceReport(ticket, values)} />
+          </> : ticket.serviceReport && <ServiceReportDetails report={ticket.serviceReport} />}
+
         </article>)}
       </div>}
     </div>
   </FieldAppShell>;
 }
 
-function PublicShell({ children, label = 'MACHINE SUPPORT' }) {
-  return <div className="public-page"><header className="public-header"><Brand /><span className="header-label"><span className="online-dot" />{label}</span></header>{children}<footer className="public-footer">{brand.supportPhone ? <>Need a hand? <a href={`tel:${brand.supportPhone.replace(/\s/g, '')}`}>{brand.supportPhone}</a></> : <span>For assistance, contact your machine supplier.</span>}<span> · &nbsp;{brand.name}</span></footer></div>;
+function PublicShell({ children, label = 'MACHINE SUPPORT', machineView = false }) {
+  return <div className={machineView ? "public-page machine-view" : "public-page"}><header className="public-header"><Brand /><span className="header-label"><span className="online-dot" />{label}</span></header>{children}<footer className="public-footer">{brand.supportPhone ? <>Need a hand? <a href={`tel:${brand.supportPhone.replace(/\s/g, '')}`}>{brand.supportPhone}</a></> : <span>For assistance, contact your machine supplier.</span>}<span> · &nbsp;{brand.name}</span></footer></div>;
 }
 
 function MachinePage({ engineerPortal = false, customerPortal = false }) {
@@ -415,7 +333,7 @@ function MachinePage({ engineerPortal = false, customerPortal = false }) {
     }).finally(() => { if (!c.signal.aborted) setLoading(false); });
     return () => c.abort();
   }, [machineCode, customerPortal, engineerPortal, authToken]);
-  if (!authToken && engineerPortal) return <PublicShell label="ENGINEER INSTALLATION"><div className="public-card machine-card"><EngineerFlow machine={{ machineCode: machineCode.toUpperCase() }} /></div></PublicShell>;
+  if (!authToken && engineerPortal) return <PublicShell label="ENGINEER INSTALLATION" machineView><div className="public-card machine-card"><EngineerFlow machine={{ machineCode: machineCode.toUpperCase() }} /></div></PublicShell>;
   if (!authToken) return <PublicShell label="VERIFY QR ACCESS"><div className="public-card machine-card">{error && <div className="alert-error">{error}</div>}<CustomerVerification code={machineCode} legacy onVerified={token => { localStorage.setItem(`machine:${machineCode}`, token); setOwnToken(token); setError(''); }} /></div></PublicShell>;  if (loading || !error && (!machine || machine.machine.machineCode !== machineCode.toUpperCase())) return <PublicShell><div className="public-card center"><PageLoader /></div></PublicShell>;
   if (error) return <PublicShell label="QR CODE HELP"><div className="public-card center"><span className="error-icon"><QrCode size={26} /></span><span className="eyebrow">QR CODE NOT RECOGNIZED</span><h2>We couldn't find this machine</h2><p className="muted">{error}</p>{brand.supportEmail ? <a className="button button-outline" href={`mailto:${brand.supportEmail}`}><CircleHelp size={17} /> Contact support</a> : <p className="muted">Check the code or contact your machine supplier.</p>}</div></PublicShell>;
   const { machine: item, installation, customer } = machine;
@@ -433,7 +351,7 @@ function MachinePage({ engineerPortal = false, customerPortal = false }) {
       : item.status === 'installed'
         ? <RegistrationFlow machine={item} installation={installation} enrollmentToken={ownToken} onRegistered={(registeredCustomer) => { setOwnToken(localStorage.getItem(`machine:${machineCode}`)); setMachine((current) => ({ ...current, machine: { ...current.machine, status: 'registered' }, customer: registeredCustomer })); }} />
         : <div className="flow-wrap"><div className="flow-heading"><span className="step-counter">CUSTOMER CARE</span><strong>Your machine is getting ready</strong></div><p className="muted">Our installation team will finish setting up this machine before customer registration is available.</p>{brand.supportPhone ? <a className="button button-outline button-full" href={`tel:${brand.supportPhone.replace(/\s/g, '')}`}><CircleHelp size={17} /> Contact support</a> : <p className="muted">For help, contact your machine supplier.</p>}</div>;
-  return <PublicShell label={portalLabel}>
+  return <PublicShell label={portalLabel} machineView>
 
     <div className="public-intro"><span className="eyebrow">YOUR EQUIPMENT, CONNECTED</span><h1>Machine care,<br /><em>made simple.</em></h1><p>{!staff && !engineerPortal ? <>{item.productType || 'Equipment'} · Product no.: <b>{item.serialNumber || 'Not recorded'}</b></> : <>Machine <b>{item.machineCode}</b>{item.model ? ` · ${item.model}` : ''}</>}</p></div>
     <div className="public-card machine-card">
@@ -474,54 +392,94 @@ function Success({ title, text, reference, action }) {
 }
 
 function EngineerFlow({ machine }) {
+  const navigate = useNavigate();
   const [locationNotice, setLocationNotice] = useState('');
   const [linkedCustomer, setLinkedCustomer] = useState(null);
-  const [stage, setStage] = useState('verify');
+  const [stage, setStage] = useState(() => localStorage.getItem('engineer-token') ? 'resuming' : 'verify');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [token, setToken] = useState('');
   const [done, setDone] = useState(null);
-  const [photo, setPhoto] = useState(null);
-  const [photoPreview, setPhotoPreview] = useState('');
-  useEffect(() => { if (!photo) { setPhotoPreview(''); return; } const url = URL.createObjectURL(photo); setPhotoPreview(url); return () => URL.revokeObjectURL(url); }, [photo]);
   const [installationPhoto, setInstallationPhoto] = useState(null);
   const [invoiceFile, setInvoiceFile] = useState(null);
-  const form = useForm({ defaultValues: { mobile: '', password: '', serialNumber: machine.serialNumber || '', productType: machine.productType || '', model: machine.model || '', installationDate: new Date().toISOString().slice(0, 10), siteAddress: '', customerName: '', customerMobile: '', engineerRemark: '', commissioningNotes: '', reportType: 'Installation', reportText: '', trainingRecipientName: '', trainingRecipientMobile: '', managerSameAsOwner: false, managerName: '', managerMobile: '', ownerName: '', ownerMobile: '', mechanicName: '', mechanicMobile: '', state: '', district: '', city: '', pinCode: '', latitude: '', longitude: '' } });
+  const [proofFile, setProofFile] = useState(null);
+  const [extendedWarranty, setExtendedWarranty] = useState('');
+  const [installationMachine, setInstallationMachine] = useState(machine);
+  const [signatures, setSignatures] = useState({ engineerSignature: [], customerSignature: [] });
+  const [certificateScan, setCertificateScan] = useState(null);
+  const certificateSection = useRef(null);
+  const form = useForm({ defaultValues: { certificate: newCertificate(), mobile: '', password: '', invoiceNumber: machine.invoiceNumber || '', invoiceDate: machine.invoiceDate?.slice(0,10) || '', serialNumber: machine.serialNumber || '', productType: machine.productType || '', model: machine.model || '', installationDate: new Date().toISOString().slice(0, 10), siteAddress: '', customerName: '', customerMobile: '', engineerRemark: '', commissioningNotes: '', reportType: 'Installation', reportText: '', trainingRecipientName: '', trainingRecipientMobile: '', managerSameAsOwner: false, managerName: '', managerMobile: '', ownerName: '', ownerMobile: '', mechanicName: '', mechanicMobile: '', state: '', district: '', city: '', pinCode: '', latitude: '', longitude: '' } });
   const managerSameAsOwner = form.watch('managerSameAsOwner');
   const ownerName = form.watch('ownerName'), ownerMobile = form.watch('ownerMobile');
   useEffect(() => { if (managerSameAsOwner) { if (form.getValues('managerName') !== ownerName) form.setValue('managerName', ownerName || '', { shouldDirty: true, shouldValidate: true }); if (form.getValues('managerMobile') !== ownerMobile) form.setValue('managerMobile', ownerMobile || '', { shouldDirty: true, shouldValidate: true }); } }, [managerSameAsOwner, ownerName, ownerMobile, form]);
   const progress = stage === 'verify' ? 33 : stage === 'details' ? 66 : 100;
+  function showInstallation(lookup, sessionToken) {
+    const customer = lookup.linkedCustomer;
+    setInstallationMachine(lookup.machine);
+    setLinkedCustomer(customer || null);
+    form.reset({ ...form.getValues(), ...installationCustomerLocation(customer, form.getValues()), password: '', invoiceNumber: lookup.machine.invoiceNumber || '', invoiceDate: lookup.machine.invoiceDate?.slice(0,10) || '', serialNumber: lookup.machine.serialNumber || '', productType: lookup.machine.productType || '', model: lookup.machine.model || '', customerName: customer?.name || '', customerMobile: customer?.mobile || '', ownerName: customer?.ownerName || '', ownerMobile: customer?.ownerMobile || '', managerSameAsOwner: Boolean(customer?.managerSameAsOwner), managerName: customer?.managerName || '', managerMobile: customer?.managerMobile || '' });
+    setLocationNotice(hasInstallationLocation(installationCustomerLocation(customer, form.getValues())) ? 'Using the saved customer location. Edit only if the installation site has changed.' : 'No customer coordinates saved. Capture GPS or enter the installation location.');
+    setToken(sessionToken); setStage('details');
+  }
+  useEffect(() => {
+    const savedToken = localStorage.getItem('engineer-token');
+    if (!savedToken) return;
+    let active = true;
+    setStage('resuming');
+    openInstallationSession(request, savedToken, machine.machineCode).then(lookup => {
+      if (active) showInstallation(lookup, savedToken);
+    }).catch(exception => {
+      if (!active) return;
+      if (exception.status === 401) {
+        localStorage.removeItem('engineer-token'); localStorage.removeItem('engineer-user');
+        setStage('verify'); setError('Your session has expired. Please sign in again.');
+      } else if (exception.status === 404) {
+        navigate('/engineer/assignments', { replace: true });
+      } else {
+        setStage('blocked'); setError(exception.message);
+      }
+    });
+    return () => { active = false; };
+  }, [machine.machineCode]);
   async function verify(values) {
     setBusy(true); setError('');
     try {
-      const data = await request('/auth/engineer/login', { method: 'POST', body: JSON.stringify({ mobile: values.mobile, password: values.password }) });
-      const lookup = await request('/machines/lookup/' + encodeURIComponent(machine.machineCode), { headers: { Authorization: 'Bearer ' + data.token } });
+      const { session: data, lookup } = await signInForInstallation(request, { mobile: values.mobile, password: values.password }, machine.machineCode);
+      if (!lookup) {
+        localStorage.setItem('vr1-active-role', 'engineer');
+        localStorage.setItem('engineer-token', data.token);
+        localStorage.setItem('engineer-user', JSON.stringify(data.user));
+        navigate('/engineer/assignments', { replace: true });
+        return;
+      }
       if (lookup.machine.status !== 'generated') throw new Error('Installation is already recorded for this machine.');
       await request('/engineer/installation/start', { method: 'POST', headers: { Authorization: 'Bearer ' + data.token }, body: JSON.stringify({ machineCode: machine.machineCode }) });
-      const customer = lookup.linkedCustomer;
-      setLinkedCustomer(customer || null);
-      form.reset({ ...form.getValues(), password: '', serialNumber: lookup.machine.serialNumber || '', productType: lookup.machine.productType || '', model: lookup.machine.model || '', customerName: customer?.name || '', customerMobile: customer?.mobile || '', siteAddress: customer?.address || '', ownerName: customer?.ownerName || '', ownerMobile: customer?.ownerMobile || '', managerSameAsOwner: Boolean(customer?.managerSameAsOwner), managerName: customer?.managerName || '', managerMobile: customer?.managerMobile || '' });
-      setToken(data.token); localStorage.setItem('vr1-active-role', 'engineer'); localStorage.setItem('engineer-token', data.token); localStorage.setItem('engineer-user', JSON.stringify(data.user)); setStage('details');
+      showInstallation(lookup, data.token); localStorage.setItem('vr1-active-role', 'engineer'); localStorage.setItem('engineer-token', data.token); localStorage.setItem('engineer-user', JSON.stringify(data.user));
     }
     catch (exception) { setError(exception.message); } finally { setBusy(false); }
   }
   async function install(values) {
-    if (!installationPhoto || !photo) { setError('Take an attendance selfie and add the installation photo before completing the installation.'); return; }
+    if (!installationPhoto) { setError('Add the required installation photo before completing the installation.'); return; }
+    if (extendedWarranty === 'yes' && !proofFile) { setError('Upload a photo as extended warranty proof.'); return; }
     setBusy(true); setError('');
     try {
-      const [uploadedInstallationPhoto, attendancePhoto, invoiceCopy] = await Promise.all([
+      const [uploadedInstallationPhoto, invoiceCopy, warrantyProof, hardcopy] = await Promise.all([
         uploadImage(installationPhoto, token),
-        uploadImage(photo, token),
-        invoiceFile ? uploadInvoice(invoiceFile, token) : Promise.resolve(null)
+        invoiceFile ? uploadInvoice(invoiceFile, token) : Promise.resolve(null),
+        extendedWarranty === 'yes' ? uploadResource(proofFile, '/uploads/warranty-proof', token) : null,
+        certificateScan ? uploadResource(certificateScan, '/uploads/warranty-proof', token) : null
       ]);
       const payload = {
         ...values,
+        reportType: 'Installation',
+        certificate: installationMachine.certificateRequired ? { ...values.certificate, ...signatures, hardcopy: hardcopy?.file } : undefined,
         machineCode: machine.machineCode,
         location: { latitude: Number(values.latitude), longitude: Number(values.longitude) },
         installationPhoto: uploadedInstallationPhoto,
-        attendancePhoto,
+        extendedWarranty: extendedWarranty === 'yes',
+        extendedWarrantyProof: warrantyProof?.file,
         invoiceCopy: invoiceCopy || undefined,
-        photos: [uploadedInstallationPhoto, attendancePhoto],
+        photos: [uploadedInstallationPhoto],
         checklist: ['Machine mounted securely', 'Electrical connections checked', 'Safety guards verified', 'Test run completed'].map((label) => ({ label, complete: true }))
       };
       const data = await request('/installations', { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: JSON.stringify(payload) });
@@ -535,11 +493,7 @@ function EngineerFlow({ machine }) {
       await captureInstallationLocation();
       if (!hasInstallationLocation(form.getValues())) return;
     }
-    await form.handleSubmit(install, () => setError('Complete the required contact and address fields, take an attendance selfie, add the installation photo and write the service report.'))(event);
-  }
-  function captureInstallationSelfie(file) {
-    setPhoto(file);
-    if (file && !hasInstallationLocation(form.getValues())) void captureInstallationLocation();
+    await form.handleSubmit(install, () => setError('Complete the required installation fields, certificate, photo and remarks.'))(event);
   }
   async function captureInstallationLocation() {
     setBusy(true); setError(''); setLocationNotice('');
@@ -564,6 +518,9 @@ function EngineerFlow({ machine }) {
     if (saved) { try { form.reset({ ...form.getValues(), ...JSON.parse(saved) }); } catch { localStorage.removeItem(key); } }
     return () => subscription.unsubscribe();
   }, [machine.machineCode, form]);
+  if (stage === 'resuming') return <div role="status"><PageLoader /><p className="muted">Opening your installation...</p></div>;
+  if (stage === 'blocked') return <div className="flow-wrap"><div className="alert-error" role="alert">{error}</div><Link className="button button-outline" to="/engineer/assignments">Back to assigned installations</Link></div>;
+  if (stage !== 'verify' && installationMachine.canSubmitInstallation === false) return <div className="flow-wrap"><p className="info-note">Installation submission is disabled for this account.</p><Link to="/engineer/assignments">Back to assigned installations</Link></div>;
   if (done) return <><div className="installation-menu-bar"><EngineerMenu /></div><Success title="Installation complete" text="The machine is installed and ready for customer registration. You can now open other sections from the menu." reference={done} /></>;
   return <div className="flow-wrap">{token && stage !== 'verify' && <p className="info-note" role="status">Complete and submit this installation to unlock Attendance, Expense claims and My jobs.</p>}<div className="flow-heading"><span className="step-counter">STEP {stage === 'verify' ? '01' : '02'} OF 02</span><strong>{stage === 'verify' ? 'Engineer verification' : 'Installation details'}</strong></div><div className="progress-track"><i style={{ width: `${progress}%` }} /></div>
     {stage !== 'verify' && linkedCustomer && <section className="installation-customer-summary"><span className="eyebrow">CUSTOMER LINKED TO THIS ORDER</span><h3>{linkedCustomer.name}</h3><p>{linkedCustomer.mobile}</p><p>{linkedCustomer.address}</p></section>}{stage === 'verify' ? <form className="form-stack compact" onSubmit={form.handleSubmit(verify)}>
@@ -574,26 +531,41 @@ function EngineerFlow({ machine }) {
       <button className="button button-primary button-full" disabled={busy}>{busy ? 'Signing in…' : 'Sign in and continue'} <ArrowRight size={16} /></button>
     </form> : <form className="form-stack compact" onSubmit={prepareInstallationSubmit}>
       <p className="muted">A few details and your machine will be ready to go.</p>
-      <label className="field-label">Report type<select {...form.register('reportType', { required: true })}><option>Installation</option><option>Service</option></select></label>
-      <div className="field-grid"><label className="field-label">Serial number<input {...form.register('serialNumber', { required: 'Serial number is required.' })} /></label><label className="field-label">Installation date<input {...form.register('installationDate', { required: true })} type="date" /></label></div>
-      <div className="field-grid"><label className="field-label">Product type<input {...form.register('productType', { required: 'Product type is required.' })} /></label><label className="field-label">Model<input {...form.register('model')} /></label></div>
-      <label className="field-label">Installation site address<textarea {...form.register('siteAddress', { required: 'Site address is required.' })} rows="2" placeholder="Street, city, state" /></label>
-      <div className="field-grid"><label className="field-label">Customer name<input readOnly={Boolean(linkedCustomer)} {...form.register('customerName', { required: 'Customer name is required.' })} /></label><label className="field-label">Customer mobile<input readOnly={Boolean(linkedCustomer)} {...form.register('customerMobile', { required: 'Mobile is required.' })} inputMode="tel" /></label></div>
-      <label className="field-label">Engineer's remark for the customer <span className="optional">OPTIONAL</span><textarea {...form.register('engineerRemark', { maxLength: { value: 2000, message: 'Keep the remark under 2000 characters.' } })} rows="3" maxLength="2000" placeholder="Add a note for the customer" /></label>
-      <div className="field-grid"><label className="field-label">Training given to — name<input {...form.register('trainingRecipientName', { required: 'Training recipient name is required.' })} /></label><label className="field-label">Training recipient — mobile<input {...form.register('trainingRecipientMobile', { required: 'Training recipient mobile is required.', pattern: { value: /^\+?[0-9\s-]{10,16}$/, message: 'Enter a valid mobile number.' } })} inputMode="tel" /></label></div>
+      {(installationMachine.preInstallationChecklist?.length > 0 || installationMachine.packingList?.length > 0) && <details className="commissioning-disclosure installation-lists-disclosure">
+        <summary><span>Pre-installation checklist and packing list</span><span className="installation-list-view">View full lists</span><span className="installation-list-hide">Hide lists</span></summary>
+        <div className="installation-list-content"><InstallationLists resources={installationMachine} /></div>
+      </details>}
+      {Object.hasOwn(installationMachine, 'pendingBalance') && <p><b>Customer pending balance</b> {installationMachine.pendingBalance == null ? 'No payment records' : (installationMachine.pendingBalance / 100).toLocaleString('en-IN', { style: 'currency', currency: 'INR' })}</p>}
+      <label className="field-label">Extended warranty?<select required value={extendedWarranty} onChange={event => { setExtendedWarranty(event.target.value); setProofFile(null); }}><option value="">Select Yes or No</option><option value="yes">Yes</option><option value="no">No</option></select></label>
+      {extendedWarranty !== 'no' && <small className="muted">Select Yes to upload proof of extended warranty.</small>}
+      {extendedWarranty === 'yes' && <label className="field-label upload-label">
+        <span><Camera size={17} /> Upload extended warranty proof <span className="optional">REQUIRED</span></span>
+        <input required type="file" accept="image/jpeg,image/png,image/webp" onChange={event => setProofFile(event.target.files?.[0] || null)} />
+        <small>JPEG, PNG or WebP. Maximum 10 MB.</small>
+      </label>}
+      <label className="field-label">Commissioning notes <span className="optional">OPTIONAL</span><textarea {...form.register('commissioningNotes')} rows="2" placeholder="Anything the support team should know?" /></label>
+      <label className="field-label">Customer remarks<textarea rows={3} maxLength={2000} {...form.register('customerRemark')} /></label>
+      {installationMachine.certificateRequired ? <details ref={certificateSection} className="commissioning-disclosure" onInvalidCapture={event => { event.currentTarget.open = true; }}>
+        <summary>Installation and Commissioning Certificate</summary>
+        <CommissioningCertificate form={form} machine={installationMachine} linkedCustomer={linkedCustomer} engineerName={installationMachine.installingEngineerName} signatures={signatures} setSignatures={setSignatures} setCertificateScan={setCertificateScan} />
+      </details> : <>
+      <div className="field-grid"><label className="field-label">Serial number<input readOnly={Boolean(installationMachine.serialNumber)} {...form.register('serialNumber', { required: 'Serial number is required.' })} /></label><label className="field-label">Installation date<input {...form.register('installationDate', { required: true })} type="date" /></label></div>
+      <div className="field-grid"><label className="field-label">Product type<input readOnly={Boolean(installationMachine.productType)} {...form.register('productType', { required: 'Product type is required.' })} /></label><label className="field-label">Model<input readOnly={Boolean(installationMachine.model)} {...form.register('model')} /></label></div>
+      <div className="field-grid"><label className="field-label">Invoice number<input readOnly={Boolean(installationMachine.invoiceNumber)} {...form.register('invoiceNumber', { maxLength: 100 })} /></label><label className="field-label">Invoice date<input type="date" readOnly={Boolean(installationMachine.invoiceDate)} {...form.register('invoiceDate')} /></label></div>
+      <label className="field-label">Installation site address<textarea {...form.register('siteAddress', { required: 'Site address is required.' })} rows="2" placeholder="Street, city, state" /></label></>}
+      <label className="field-label upload-label"><span><Camera size={17} /> Installation photo <span className="optional">REQUIRED</span></span><input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" required onChange={(event) => setInstallationPhoto(event.target.files?.[0] || null)} /> <small>Take a clear photo of the installed machine.</small></label>
+      <label className="field-label upload-label"><span><FileText size={17} /> Invoice copy <span className="optional">OPTIONAL · PDF</span></span><input type="file" accept="application/pdf,.pdf" onChange={(event) => setInvoiceFile(event.target.files?.[0] || null)} /> <small>Upload a PDF invoice copy, up to 10 MB.</small></label>
+      <div className="field-grid">{!installationMachine.certificateRequired && <label className="field-label">Customer name<input readOnly={Boolean(linkedCustomer)} {...form.register('customerName', { required: 'Customer name is required.' })} /></label>}<label className="field-label">Customer mobile<input readOnly={Boolean(linkedCustomer)} {...form.register('customerMobile', { required: 'Mobile is required.' })} inputMode="tel" /></label></div>
+      <label className="field-label">Engineer remarks<textarea required {...form.register('engineerRemark', { validate: value => Boolean(value.trim()) || 'Enter installation remarks.', maxLength: { value: 2000, message: 'Keep the remark under 2000 characters.' } })} rows="3" maxLength="2000" placeholder="Add a note for the customer" /></label>
+      {(!installationMachine.certificateRequired || form.watch('certificate.trainingGiven') !== 'no') && <div className="field-grid"><label className="field-label">Training given to — Name<input autoCapitalize="words" {...form.register('trainingRecipientName', { required: 'Training recipient name is required.' })} /></label><label className="field-label">Training recipient — Mobile<input {...form.register('trainingRecipientMobile', { required: 'Training recipient mobile is required.', pattern: { value: /^\+?[0-9\s-]{10,16}$/, message: 'Enter a valid mobile number.' } })} inputMode="tel" /></label></div>}
       <div className="field-grid"><label className="field-label">Owner name<input {...form.register('ownerName', { required: true })} /></label><label className="field-label">Owner number<input {...form.register('ownerMobile', { required: true, pattern: /^\+?[0-9\s-]{10,16}$/ })} inputMode="tel" /></label></div>
       <label className="customer-owner-manager-toggle"><input type="checkbox" {...form.register('managerSameAsOwner')} /> Manager is the same as owner</label>
       <div className="field-grid"><label className="field-label">Manager name<input readOnly={managerSameAsOwner} {...form.register('managerName', { required: true })} /></label><label className="field-label">Manager number<input readOnly={managerSameAsOwner} {...form.register('managerMobile', { required: true, pattern: /^\+?[0-9\s-]{10,16}$/ })} inputMode="tel" /></label></div>
       <div className="field-grid"><label className="field-label">Mechanic name<input {...form.register('mechanicName', { required: true })} /></label><label className="field-label">Mechanic number<input {...form.register('mechanicMobile', { required: true, pattern: /^\+?[0-9\s-]{10,16}$/ })} inputMode="tel" /></label></div>
-      <div className="engineer-location-control"><button type="button" className="button button-outline button-sm" disabled={busy} onClick={captureInstallationLocation}><MapPin size={15} />{busy ? 'Capturing GPS…' : 'Capture GPS location'}</button><small>{locationNotice || 'Capture GPS to fill the address, state, district, city and PIN code.'}</small></div>
+      <div className="engineer-location-control"><button type="button" className="button button-outline button-sm" disabled={busy} onClick={captureInstallationLocation}><MapPin size={15} />{busy ? 'Capturing GPS…' : 'Update GPS location'}</button><small>{locationNotice || 'Use the saved customer location, or update it if required.'}</small></div>
       <div className="field-grid"><label className="field-label">Latitude<input {...form.register('latitude', { required: 'Capture or enter latitude.', valueAsNumber: true, min: -90, max: 90 })} type="number" step="any" /></label><label className="field-label">Longitude<input {...form.register('longitude', { required: 'Capture or enter longitude.', valueAsNumber: true, min: -180, max: 180 })} type="number" step="any" /></label></div>
       <div className="field-grid"><label className="field-label">State<input {...form.register('state', { required: 'State is required.' })} /></label><label className="field-label">District<input {...form.register('district', { required: 'District is required.' })} /></label></div>
       <div className="field-grid"><label className="field-label">City<input {...form.register('city', { required: 'City is required.' })} /></label><label className="field-label">PIN code<input {...form.register('pinCode', { required: 'PIN code is required.' })} /></label></div>
-      <label className="field-label">Commissioning notes <span className="optional">OPTIONAL</span><textarea {...form.register('commissioningNotes')} rows="2" placeholder="Anything the support team should know?" /></label>
-      <label className="field-label">Service report <span className="optional">REQUIRED</span><textarea {...form.register('reportText', { required: 'Write the service report.', maxLength: { value: 5000, message: 'Keep the report under 5000 characters.' } })} rows="5" maxLength="5000" placeholder="Write the installation or service report here" /></label>
-      <section id="installation-attendance" className="upload-label"><CameraSelfie required preview={photoPreview} onChange={captureInstallationSelfie} disabled={busy} /><small>Your installation location is captured automatically if coordinates are missing.</small></section>
-      <label className="field-label upload-label"><span><Camera size={17} /> Installation photo <span className="optional">REQUIRED</span></span><input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" required onChange={(event) => setInstallationPhoto(event.target.files?.[0] || null)} /> <small>Take a clear photo of the installed machine.</small></label>
-      <label className="field-label upload-label"><span><FileText size={17} /> Invoice copy <span className="optional">OPTIONAL · PDF</span></span><input type="file" accept="application/pdf,.pdf" onChange={(event) => setInvoiceFile(event.target.files?.[0] || null)} /> <small>Upload a PDF invoice copy, up to 10 MB.</small></label>
       {error && <div className="alert-error">{error}</div>}<button className="button button-primary button-full sticky-submit" disabled={busy}>{busy ? 'Saving installation…' : 'Complete installation'} <ArrowRight size={17} /></button>
     </form>}
   </div>;
@@ -625,7 +597,7 @@ function RegistrationFlow({ machine, installation, enrollmentToken, onRegistered
 
 function CustomerHome({ machine, customer, installation }) {
   const [mode, setMode] = useState('home');
-  const [submissionKey] = useState(() => crypto.randomUUID());
+  const [submissionKey] = useState(() => createRequestId());
   const [tickets, setTickets] = useState([]);
   const [error, setError] = useState('');
   const [done, setDone] = useState('');
@@ -647,7 +619,7 @@ function CustomerHome({ machine, customer, installation }) {
   if (done) return <Success title="We're on it" text="Your service request is with our team. Keep your reference handy." reference={done} action={<a className="button button-outline button-full" href={`/track/${done}`}>View service tracker <ArrowRight size={16} /></a>} />;
   if (mode === 'new-ticket') return <ServiceTicketForm machine={machine} onSubmit={submit} busy={busy} error={error} uploadToken={token} onBack={() => setMode('home')} />;
   if (mode === 'tickets') return <div className="flow-wrap"><button className="text-back" onClick={() => setMode('home')}>← Back to machine</button><div className="flow-heading"><span className="step-counter">SERVICE HISTORY</span><strong>Your requests</strong></div>{error && <div className="alert-error">{error}</div>}{tickets.length === 0 ? <div className="empty-state"><ClipboardList size={25} /><b>No service requests yet</b><span>You're all caught up.</span></div> : tickets.map((ticket) => <a key={ticket.ticketNumber} className="mini-ticket" href={`/track/${ticket.ticketNumber}`}><span><b>{ticket.issueCategory}</b><small>{ticket.ticketNumber} · {new Date(ticket.createdAt).toLocaleDateString('en-IN')}</small></span><StatusPill status={ticket.status} /></a>)}</div>;
-  return <div className="flow-wrap"><span className="hello-label">GOOD TO HAVE YOU HERE</span><h2 className="customer-greeting">Hello{customer?.name ? `, ${customer.name.split(' ')[0]}` : ''}<span>!</span></h2><p className="muted">Your machine is registered and connected to our care team.</p><div className="machine-summary"><div className="machine-summary-icon"><Wrench size={19} /></div><span><small>Product no.: {machine.serialNumber || 'Not recorded'}</small><b>{machine.productType || 'Registered machine'}</b><small>Model: {machine.model || 'Not recorded'}</small></span><BadgeCheck size={18} className="green-icon" /></div>{installation?.serviceReport?.engineerRemark && <div className="customer-engineer-remark"><b>Engineer's remark</b><p>{installation.serviceReport.engineerRemark}</p></div>}<button className="button button-primary button-full" onClick={() => setMode('new-ticket')}><Plus size={17} /> Raise a service request</button><button className="button button-soft button-full" onClick={goTickets}><ClipboardList size={17} /> View my service requests <ArrowRight size={16} className="button-end" /></button><div className="support-strip"><CircleHelp size={16} /><span>{brand.supportPhone ? <>Need urgent help? Call <a href={`tel:${brand.supportPhone.replace(/\s/g, '')}`}>{brand.supportPhone}</a></> : 'For urgent help, contact your machine supplier.'}</span></div></div>;
+  return <div className="flow-wrap"><span className="hello-label">GOOD TO HAVE YOU HERE</span><h2 className="customer-greeting">Hello{customer?.name ? `, ${customer.name.split(' ')[0]}` : ''}<span>!</span></h2><p className="muted">Your machine is registered and connected to our care team.</p><div className="machine-summary"><div className="machine-summary-icon"><Wrench size={19} /></div><span><small>Product no.: {machine.serialNumber || 'Not recorded'}</small><b>{machine.productType || 'Registered machine'}</b><small>Model: {machine.model || 'Not recorded'}</small></span><BadgeCheck size={18} className="green-icon" /></div><ProductInvoiceDetails machine={machine} /><ResourceLinks id={machine._id} token={token} customer />{installation?.serviceReport?.engineerRemark && <div className="customer-engineer-remark"><b>Engineer's remark</b><p>{installation.serviceReport.engineerRemark}</p></div>}<button className="button button-primary button-full" onClick={() => setMode('new-ticket')}><Plus size={17} /> Raise a service request</button><button className="button button-soft button-full" onClick={goTickets}><ClipboardList size={17} /> View my service requests <ArrowRight size={16} className="button-end" /></button><div className="support-strip"><CircleHelp size={16} /><span>{brand.supportPhone ? <>Need urgent help? Call <a href={`tel:${brand.supportPhone.replace(/\s/g, '')}`}>{brand.supportPhone}</a></> : 'For urgent help, contact your machine supplier.'}</span></div></div>;
 }
 
 
@@ -655,23 +627,30 @@ function TicketTracker() {
   const { ticketNumber } = useParams();
   const [tickets, setTickets] = useState([]);
   const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
   useEffect(() => {
-    const token = Object.keys(localStorage).find((key) => key.startsWith('machine:'));
-    if (!token) { setError('Open this tracker on the device used to register your machine.'); return; }
-    const auth = localStorage.getItem(token);
-    request('/tickets/mine', { headers: { Authorization: `Bearer ${auth}` } }).then((data) => setTickets(data.items)).catch((exception) => setError(exception.message));
-  }, []);
+    let active = true;
+    const tokens = [...new Set([sessionStorage.getItem('company-customer-token'), ...Object.keys(sessionStorage).filter(k => k.startsWith('qr-customer:')).map(k => sessionStorage.getItem(k)), ...Object.keys(localStorage).filter(k => k.startsWith('machine:')).map(k => localStorage.getItem(k))].filter(Boolean))];
+    const load = async () => {
+      try { const ticket = await loadTrackedTicket(request, tokens, ticketNumber); if (active) { setTickets([ticket]); setError(''); } }
+      catch (e) { if (active) { setTickets([]); setError(e.message); } }
+      finally { if (active) setLoading(false); }
+    };
+    setTickets([]); setLoading(true); load();
+    const timer = setInterval(load, 15000); window.addEventListener('focus', load);
+    return () => { active = false; clearInterval(timer); window.removeEventListener('focus', load); };
+  }, [ticketNumber]);
   const ticket = tickets.find((item) => item.ticketNumber === ticketNumber);
-  const steps = ['Open', 'Assigned', 'In Progress', 'Resolved'];
+  const steps = ['Open', 'Assigned', 'In Progress', 'Resolved', 'Closed'];
   const active = ticket ? Math.max(0, steps.indexOf(ticket.status)) : 0;
-  return <PublicShell label="SERVICE TRACKER"><div className="public-card tracker-card"><span className="eyebrow">YOUR SERVICE REQUEST</span><h2>We're on it.</h2><p className="muted">Ticket <b>{ticketNumber}</b></p>{error && <div className="alert-error">{error}</div>}{ticket && <><div className="timeline">{steps.map((step, index) => <div className={`timeline-step ${index <= active ? 'complete' : ''} ${step === ticket.status ? 'current' : ''}`} key={step}><span className="timeline-dot">{index < active ? <Check size={13} /> : index + 1}</span><span><b>{step}</b><small>{ticket.statusHistory?.find((item) => item.status === step)?.at ? new Date(ticket.statusHistory.find((item) => item.status === step).at).toLocaleString('en-IN') : index === 0 ? new Date(ticket.createdAt).toLocaleString('en-IN') : 'We’ll update this as your request progresses'}</small></span></div>)}</div><div className="tracker-issue"><small>ISSUE REPORTED</small><b>{ticket.issueCategory}</b><p>{ticketProductText(ticket, 'productName')} · Product no.: {ticketProductText(ticket, 'productNumber')} · Model: {ticketProductText(ticket, 'model')}</p><p>{ticket.description}</p></div></>}</div></PublicShell>;
+  return <PublicShell label="SERVICE TRACKER"><div className="public-card tracker-card"><span className="eyebrow">YOUR SERVICE REQUEST</span><h2>We're on it.</h2><p className="muted">Ticket <b>{ticketNumber}</b></p>{loading && <p role="status">Loading ticket status...</p>}{error && <div className="alert-error">{error}<p><Link to="/start">Verify phone and view service requests</Link></p></div>}{ticket && <>{ticket.assignedEngineer?.name && <p className="info-note">Assigned engineer: <b>{ticket.assignedEngineer.name}</b></p>}<div className="timeline">{steps.map((step, index) => <div className={`timeline-step ${index <= active ? 'complete' : ''} ${step === ticket.status ? 'current' : ''}`} key={step}><span className="timeline-dot">{index < active ? <Check size={13} /> : index + 1}</span><span><b>{step}</b><small>{ticket.statusHistory?.find((item) => item.status === step)?.at ? new Date(ticket.statusHistory.find((item) => item.status === step).at).toLocaleString('en-IN') : index === 0 ? new Date(ticket.createdAt).toLocaleString('en-IN') : 'We’ll update this as your request progresses'}</small></span></div>)}</div><div className="tracker-issue"><small>ISSUE REPORTED</small><b>{ticket.issueCategory}</b><p>{ticketProductText(ticket, 'productName')} · Product no.: {ticketProductText(ticket, 'productNumber')} · Model: {ticketProductText(ticket, 'model')}</p><p>{ticket.description}</p></div></>}</div></PublicShell>;
 }
 
 const navGroups = [
   { label: 'MAIN DASHBOARD', links: [{ to: '/admin', title: 'Main dashboard', icon: Gauge, end: true }, { to: '/admin/customers', title: 'Customers', icon: Users }, { to: '/admin/masters', title: 'Masters', icon: ClipboardList }, { to: '/admin/sales', title: 'Sales', icon: FileSpreadsheet }, { to: '/admin/service', title: 'Service', icon: LifeBuoy }, { to: '/admin/installation', title: 'Installation', icon: Wrench }, { to: '/admin/expenses', title: 'Expense approvals', icon: FileText }] },
-  { label: 'SERVICE MANAGEMENT', serviceOnly: true, links: [{ to: '/admin/service/visits', title: 'Customer visits', icon: MapPin }, { to: '/admin/service/reports', title: 'Service reports / MIS', icon: FileSpreadsheet }, { to: '/admin/service/tickets', title: 'Service tickets', icon: LifeBuoy }, { to: '/admin/service/machines', title: 'Machines', icon: Factory }] },
+  { label: 'SERVICE MANAGEMENT', serviceOnly: true, links: [{ to: '/admin/service/tickets', title: 'Service tickets', icon: LifeBuoy }, { to: '/admin/service/machines', title: 'Machines', icon: Factory }] },
   { label: 'SERVICE TOOLS', serviceOnly: true, adminOnly: true, links: [{ to: '/admin/service/qr-codes', title: 'Company QR', icon: QrCode }] },
-  { label: 'MANAGEMENT', adminOnly: true, links: [{ to: '/admin/attendance', title: 'Employees attendance', icon: Camera }, { to: '/admin/service/team', title: 'Team members', icon: ShieldCheck }] }
+  { label: 'MANAGEMENT', adminOnly: true, links: [{ to: '/admin/attendance', title: 'Employee attendance', icon: Camera }, { to: '/admin/service/team', title: 'Team members', icon: ShieldCheck }] }
 ];
 
 function AdminApp() {
@@ -694,24 +673,26 @@ function AdminApp() {
     <aside id="workspace-navigation" aria-label="Workspace navigation" role={mobileNav ? 'dialog' : undefined} aria-modal={mobileNav || undefined} className={`sidebar ${mobileNav ? 'sidebar-open' : ''}`}><div className="sidebar-brand"><Brand /><button type="button" className="icon-button mobile-drawer-close" aria-label="Close navigation" onClick={() => setMobileNav(false)}><X size={20}/></button></div><div className="workspace-select"><span className="workspace-avatar">{brand.name[0]}</span><span><b>{brand.name}</b><small>Service operations</small></span><ChevronDown size={15} /></div>
       <nav>{navGroups.map((group) => group.serviceOnly && !inService || group.adminOnly && user.role !== 'admin' ? null : <div className="nav-group" key={group.label}><span className="nav-label">{group.label}</span>{group.links.filter(({ to }) => (user.role !== 'sales' || to === '/admin/sales') && (user.role === 'admin' || !['/admin/expenses', '/admin/masters'].includes(to))).map(({ to, title, icon: Icon, end }) => <Fragment key={to}><NavLink key={to} to={to} end={end} onClick={() => setMobileNav(false)} className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}><Icon size={17} strokeWidth={1.8} /><span>{title}</span></NavLink>{to === '/admin' && <HrSidebar role={user.role} onNavigate={() => setMobileNav(false)} />}</Fragment>)}</div>)}
       </nav>
-      <div className="sidebar-bottom"><div className="help-card"><span className="help-icon"><CircleHelp size={16} /></span><b>Need a hand?</b><small>We’re happy to help.</small>{brand.supportEmail && <a href={`mailto:${brand.supportEmail}`}>Contact support <ArrowRight size={13} /></a>}</div><button className="profile-button" onClick={logout}><span className="profile-avatar">{user.name?.[0] || 'A'}</span><span><b>{user.name}</b><small>{user.role} account</small></span><LogOut size={16} /></button></div>
+      <div className="sidebar-bottom"><div className="help-card"><span className="help-icon"><CircleHelp size={16} /></span><b>Need a hand?</b><small>We’re happy to help.</small>{brand.supportEmail && <a href={`mailto:${brand.supportEmail}`}>Contact support <ArrowRight size={13} /></a>}</div><button className="profile-button" onClick={logout}><span className="profile-avatar">{user.name?.[0] || 'A'}</span><span><b>{user.name}</b><small>{user.role?.charAt(0).toUpperCase() + user.role?.slice(1)} account</small></span><LogOut size={16} /></button></div>
     </aside>
-    <div className="admin-main"><header className="topbar"><div className="topbar-left"><button className="icon-button nav-toggle" onClick={() => setMobileNav(true)} aria-label="Open navigation" aria-expanded={mobileNav} aria-controls="workspace-navigation"><Menu size={20} /></button><span className="breadcrumb">Workspace <span>/</span> <b><CurrentSection /></b></span></div><div className="topbar-actions"><span className="topbar-date">{new Date().toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}</span><button className="icon-button theme-toggle" aria-label="Toggle dark mode" onClick={() => setDark(!dark)}><Moon size={18} /></button>{user.role === 'admin' && <AdminClaimNotifications token={localStorage.getItem('nexus-token')} />}<span className="topbar-divider" /><button className="top-profile" onClick={logout}><span className="profile-avatar small">{user.name?.[0] || 'A'}</span><ChevronDown size={14} /></button></div></header>
+    <div className="admin-main"><header className="topbar"><div className="topbar-left"><button className="icon-button nav-toggle" onClick={() => setMobileNav(true)} aria-label="Open navigation" aria-expanded={mobileNav} aria-controls="workspace-navigation"><Menu size={20} /></button><span className="admin-mobile-logo"><BrandLogo /></span><span className="breadcrumb">Workspace <span>/</span> <b><CurrentSection /></b></span></div><div className="topbar-actions"><span className="topbar-date">{new Date().toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}</span><button className="icon-button theme-toggle" aria-label="Toggle dark mode" onClick={() => setDark(!dark)}><Moon size={18} /></button>{user.role === 'admin' && <AdminClaimNotifications token={localStorage.getItem('nexus-token')} />}<span className="topbar-divider" /><button className="top-profile" onClick={logout}><span className="profile-avatar small">{user.name?.[0] || 'A'}</span><ChevronDown size={14} /></button></div></header>
       <div className="admin-content">
         {(pathname === '/hr' || pathname.startsWith('/hr/')) ? <HrRoutes role={user.role} /> : <Routes>
         <Route index element={user.role === 'sales' ? <Navigate to="/admin/sales" replace /> : <MainDashboard user={user} />} />
         <Route path="sales/*" element={user.role === 'admin' ? <SalesWorkspace user={user} /> : <Navigate to="/admin/service" replace />} />
         <Route path="masters/*" element={user.role === 'admin' ? <Masters /> : <Navigate to="/admin" replace />} />
         <Route path="categories" element={<Navigate to="/admin/masters/customer-categories" replace />} />
-        <Route path="installation" element={<InstallationModule />} />
+        <Route path="installation" element={<InstallationModule user={user} />} />
+        {user.role === 'admin' && <Route path="installation/requests" element={<InstallationRequestsAdmin />} />}
         <Route path="expenses" element={user.role === 'admin' ? <FinanceWorkspace token={localStorage.getItem('nexus-token')} admin /> : <Navigate to="/admin/service" replace />} />
+        <Route path="access-control" element={<Navigate to={user.role === 'admin' ? '/admin/sales/settings' : '/admin/service'} replace />} />
         <Route path="attendance" element={user.role === 'admin' ? <AdminAttendance /> : <Navigate to="/admin/service" replace />} />
         <Route path="service" element={<Overview user={user} />} />
         <Route path="service/visits" element={<CustomerVisitReport />} />
         <Route path="service/reports" element={<ServiceReports />} />
         <Route path="service/tickets" element={<DataPage type="tickets" title="Service tickets" description="Review, assign and track customer requests." canDelete={user.role === 'admin'} />} />
         <Route path="service/machines" element={<DataPage type="machines" title="Machines" description="Every machine in your connected fleet." canDelete={user.role === 'admin'} />} />
-        <Route path="installation/records" element={<DataPage type="installations" title="Installation records" description="Field installation records from your team." />} />
+        <Route path="installation/records" element={<DataPage type="installations" title="Installation records" description="Field installation records from your team." canDownloadCommissioning={user.role === 'admin'} />} />
         <Route path="service/installations" element={<Navigate to="/admin/installation/records" replace />} />
         <Route path="service/customers" element={<Navigate to="/admin/customers" replace />} />
         <Route path="service/qr-codes" element={user.role === 'admin' ? <CompanyQr /> : <Navigate to="/admin/service" replace />} />
@@ -727,7 +708,7 @@ function AdminApp() {
         <Route path="*" element={<NotFound />} />
       </Routes>}</div>
       <MobileAdminNav role={user.role} drawerOpen={mobileNav} onOpen={() => setMobileNav(true)} onClose={() => setMobileNav(false)} />
-      <footer className="admin-footer"><span>© 2026 {brand.name}</span><span><i /> All systems operational <span className="footer-sep">·</span> v1.0.0</span></footer>
+      <footer className="admin-footer"><span>© 2026 {brand.name}</span></footer>
     </div>
   </div>;
 }
@@ -831,7 +812,7 @@ function MainDashboard({ user }) {
   return <BusinessDashboard user={user} range={range} filter={<DateRangeFilter preset={preset} from={range.from} to={range.to} onPresetChange={setPreset} onRangeChange={setRange}/>}/>;
 }
 
-function InstallationModule() {
+function InstallationModule({ user }) {
   const [preset, setPreset] = useState('month');
   const [range, setRange] = useState(() => dashboardRange('month'));
   const { data, error, loading } = useManagementAnalytics(range.from, range.to);
@@ -840,6 +821,7 @@ function InstallationModule() {
       <DateRangeFilter preset={preset} from={range.from} to={range.to} onPresetChange={setPreset} onRangeChange={setRange} />
     </DashboardPageHeading>
     {error && <div className="alert-error" role="alert">{error}</div>}
+    {user.role === 'admin' && <Link className="button button-outline button-sm" to="/admin/installation/requests">View installation requests <ArrowRight size={14} /></Link>}
     <div className="management-summary-grid installation-summary">
       <AnalyticsStat label="Completed installations" value={loading ? '—' : data?.installation.completed ?? '—'} detail="Installation date in selected period" icon={Check} tint="green" />
       <AnalyticsStat label="Pending installation" value={loading ? '—' : data?.installation.pending ?? '—'} detail="Generated machines created in selected period" icon={Wrench} tint="amber" />
@@ -856,7 +838,7 @@ function InstallationModule() {
 
 function Overview({ user }) { return <ServiceDashboard user={user}/>; }
 
-function ExportButton({ type, search = '', status = '', compact = false }) {
+function ExportButton({ type, search = '', status = '', compact = false, installationId }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   async function exportData() {
@@ -864,6 +846,7 @@ function ExportButton({ type, search = '', status = '', compact = false }) {
     const params = new URLSearchParams();
     if (search) params.set('search', search);
     if (status) params.set('status', status);
+    if (installationId) params.set('installationId', installationId);
     const query = params.size ? `?${params}` : '';
     try { await downloadFile(`/export/${type}${query}`, `${type}.xlsx`); }
     catch (exception) { setError(exception.message); }
@@ -877,7 +860,7 @@ function ExportButton({ type, search = '', status = '', compact = false }) {
   </span>;
 }
 
-function DataPage({ type, title, description, canDelete = false }) {
+function DataPage({ type, title, description, canDelete = false, canDownloadCommissioning = false }) {
   const [data, setData] = useState({ items: [], total: 0, page: 1 });
   const pageLocation = useLocation();
   const requestedSearch = new URLSearchParams(pageLocation.search).get('search') || '';
@@ -987,14 +970,17 @@ function DataPage({ type, title, description, canDelete = false }) {
       <div className="table-scroll"><table><thead><tr>{columns.map((column) => <th key={column}>{column}</th>)}{type === 'tickets' && <th />}{hasDeleteActions && <th>ACTIONS</th>}</tr></thead><tbody>{busy ? Array.from({ length: 5 }, (_, i) => <tr key={i}><td colSpan={columns.length + Number(type === 'tickets') + Number(hasDeleteActions)}><span className="skeleton skeleton-row" /></td></tr>) : data.items.length ? data.items.map((row) => <tr key={row._id} className={type === 'tickets' ? 'clickable-row' : ''} onClick={() => type === 'tickets' && openTicket(row)}>{rowCells(row).map((cell, i) => <td key={i}>{cell}</td>)}{type === 'tickets' && <td><ArrowUpRight size={15} className="table-action-icon" /></td>}{hasDeleteActions && <td><button type="button" className="button button-sm button-danger" disabled={Boolean(deletingId)} onClick={(event) => { event.stopPropagation(); deleteRecord(row); }} aria-label={`Delete ${type === 'tickets' ? row.ticketNumber : type === 'machines' ? row.machineCode : row.name}`}><Trash2 size={14} /> {deletingId === row._id ? 'Deleting…' : 'Delete'}</button></td>}</tr>) : <tr><td colSpan={columns.length + Number(type === 'tickets') + Number(hasDeleteActions)}><div className="empty-state table-empty"><ClipboardList size={23} /><b>Nothing to show just yet</b><span>Try adjusting your filters or search.</span></div></td></tr>}</tbody></table></div>
       <div className="pagination"><span>Showing {data.total ? (page - 1) * 10 + 1 : 0}–{Math.min(page * 10, data.total)} of {data.total}</span><div><button className="button button-outline button-sm" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</button><span className="page-number">{page}</span><button className="button button-outline button-sm" disabled={page * 10 >= data.total} onClick={() => setPage(page + 1)}>Next</button></div></div>
     </section>{toast && <div className="toast"><Check size={16} /><span>{toast}</span>{whatsappNotification && <a className="toast-action" href={whatsappNotification.url} target="_blank" rel="noreferrer">Send to {whatsappNotification.engineerName} on WhatsApp</a>}</div>}
-    <Dialog open={!!installationReport} onClose={()=>setInstallationReport(null)} fullWidth maxWidth="sm"><DialogTitle>Installation report</DialogTitle><DialogContent><b>{installationReport?.customerName}</b><p>{installationReport?.engineerName} | {installationReport?.serialNumber}</p><ServiceReportDetails report={installationReport?.serviceReport}/></DialogContent><DialogActions><MuiButton onClick={()=>setInstallationReport(null)}>Close</MuiButton></DialogActions></Dialog>
+    <Dialog open={!!installationReport} onClose={()=>setInstallationReport(null)} fullWidth maxWidth="sm"><DialogTitle>Installation report</DialogTitle><DialogContent><b>{installationReport?.customerName}</b><p>{installationReport?.engineerName} | {installationReport?.serialNumber}</p><ServiceReportDetails report={installationReport?.serviceReport}/>{canDownloadCommissioning && installationReport?.hasCommissioningCertificate && <ExportButton type="installations" installationId={installationReport._id} compact />}{installationReport?.hasCommissioningCertificate && <SavedCommissioningCertificate key={installationReport._id} installationId={installationReport._id} />}{installationReport?.extendedWarranty && localStorage.getItem('nexus-token') && <button className="button button-outline button-sm" type="button" onClick={() => downloadFile('/product-resources/installation-proof/' + installationReport._id, 'extended-warranty-proof').catch(error => setError(error.message))}>Download warranty proof</button>}</DialogContent><DialogActions><MuiButton onClick={()=>setInstallationReport(null)}>Close</MuiButton></DialogActions></Dialog>
     {selected && <div className="ticket-detail" onClick={() => { setSelected(null); setTicketDetail(null); }}><section className="ticket-detail-card" onClick={(event) => event.stopPropagation()}><div className="ticket-detail-head"><div><span className="eyebrow">TICKET DETAILS</span><h2>{selected.ticketNumber}</h2></div><button className="icon-button" onClick={() => { setSelected(null); setTicketDetail(null); }} aria-label="Close"><X size={19} /></button></div>
       {ticketError && <div className="alert-error">{ticketError}</div>}
       {ticketBusy && <PageLoader />}
       {ticketDetail && <>
         <div className="ticket-detail-summary"><span><small>CUSTOMER</small><b>{ticketDetail.ticket.customer?.name}</b><small>{ticketDetail.ticket.customer?.mobile}</small></span><span><small>MACHINE</small><b>{ticketDetail.machineHistory.machine.machineCode}</b><small>{ticketDetail.machineHistory.machine.productType} · {ticketDetail.machineHistory.machine.model || '—'}</small></span><span><small>PRODUCT / SERIAL NO.</small><b>{ticketProductText(ticketDetail.ticket, 'productNumber')}</b><small>Model: {ticketProductText(ticketDetail.ticket, 'model')}</small></span><span><small>REPORTED (IST)</small><b>{ticketDate(ticketDetail.ticket.createdAt)}</b><small>{ticketTime(ticketDetail.ticket.createdAt)}</small></span><span><small>NATURE OF ISSUE</small><b>{ticketDetail.ticket.issueCategory}</b><small>{ticketDetail.ticket.priority} priority</small></span></div>
+        {ticketDetail.ticket.operatorName && <p><b>Operator / Technician</b> {ticketDetail.ticket.operatorName} · {ticketDetail.ticket.operatorMobile}</p>}
+        {ticketDetail.ticket.serviceAddress && <p><b>Service address</b> {ticketDetail.ticket.serviceAddress}</p>}
         <ServiceReportDetails report={ticketDetail.ticket.serviceReport} />
         <div className="ticket-description"><span className="eyebrow">CUSTOMER DESCRIPTION</span><p>{ticketDetail.ticket.description}</p>{ticketDetail.ticket.errorCode && <small>Error code: {ticketDetail.ticket.errorCode}</small>}</div>
+        {ticketDetail.ticket.hasComplaintVideo && <button type="button" className="button button-outline button-sm" onClick={() => downloadFile('/tickets/' + ticketDetail.ticket._id + '/video', 'service-complaint').catch(error => setError(error.message))}>Download complaint video</button>}
         {ticketDetail.ticket.photos?.length > 0 && <div className="ticket-photos">{ticketDetail.ticket.photos.map((photo) => <a href={photo.url} target="_blank" rel="noreferrer" key={photo.url}><img src={photo.url} alt="Customer-submitted issue" loading="lazy" /></a>)}</div>}
         <div className="detail-edit-grid"><label className="field-label">Status<select value={ticketDetail.ticket.status} onChange={(event) => setTicketDetail({ ...ticketDetail, ticket: { ...ticketDetail.ticket, status: event.target.value } })}>{['Open', 'Assigned', 'In Progress', 'Resolved', 'Closed'].map((value) => <option key={value}>{value}</option>)}</select></label><label className="field-label">Assign to<select value={assignment} onChange={(event) => setAssignment(event.target.value)}><option value="">Unassigned</option><optgroup label="Field engineers">{assignmentOptions.engineers.map((person) => <option value={`engineer:${person._id}`} key={`engineer-${person._id}`}>{person.name} · {person.mobile}</option>)}</optgroup><optgroup label="Service team">{assignmentOptions.serviceUsers.map((person) => <option value={`service:${person._id}`} key={`service-${person._id}`}>{person.name}</option>)}</optgroup></select></label></div>
         <label className="field-label">Internal note <textarea value={internalNote} onChange={(event) => setInternalNote(event.target.value)} maxLength={2000} rows="2" placeholder="Add an internal update for the service team" /></label>

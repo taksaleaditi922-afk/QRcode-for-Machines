@@ -1,14 +1,14 @@
-/* Shared responsive layer. Desktop branding and business workflows stay unchanged. */
+/* Shared responsive layouts and touch controls. */
 .mobile-admin-nav,.mobile-drawer-close{display:none}
 .admin-main,.admin-content,.data-page,.sales-workspace,.finance-workspace,.customer-directory,.field-app-main{min-width:0}
-.table-scroll{max-width:100%;overflow:auto;overscroll-behavior-inline:contain;-webkit-overflow-scrolling:touch}
+.table-scroll{min-width:0;max-width:100%;overflow:auto;contain:paint;overscroll-behavior-inline:contain;-webkit-overflow-scrolling:touch}
 img,video,canvas{max-width:100%}
 :where(input,select,textarea,button,a){-webkit-tap-highlight-color:transparent}
 :where(button,a,input,select,textarea):focus-visible{outline:2px solid var(--green);outline-offset:3px}
 @media(max-width:1024px){
  .admin-layout,.admin-main{min-height:100dvh}
  .admin-main{width:100%;margin-left:0;padding-bottom:calc(76px + env(safe-area-inset-bottom))}
- .sidebar{z-index:1201;width:min(320px,88vw);padding:calc(18px + env(safe-area-inset-top)) 14px calc(12px + env(safe-area-inset-bottom));transform:translateX(-105%);transition:transform .2s ease;box-shadow:10px 0 35px #18332520}
+ .sidebar{z-index:1201;width:min(320px,88vw);padding:calc(18px + env(safe-area-inset-top)) 14px calc(12px + env(safe-area-inset-bottom));transform:translateX(-105%);transition:transform .2s ease;box-shadow:10px 0 35px #18273320}
  .sidebar.sidebar-open{transform:translateX(0)}
  .sidebar .sidebar-brand{display:flex;align-items:center;justify-content:space-between;gap:8px}
  .mobile-drawer-close,.nav-toggle{display:grid}
@@ -17,8 +17,10 @@ img,video,canvas{max-width:100%}
  .sidebar .workspace-select b,.sidebar .profile-button b{font-size:12px}
  .sidebar .help-card{display:none}
  .sidebar .sidebar-bottom{padding-top:12px}
- .nav-scrim{position:fixed;display:block;z-index:1200;inset:0;background:#14251d80;border:0}
- .mobile-admin-nav{position:fixed;z-index:30;bottom:0;left:0;right:0;display:flex;justify-content:space-around;gap:3px;padding:7px max(8px,env(safe-area-inset-right)) calc(7px + env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left));background:var(--panel);border-top:1px solid var(--line);box-shadow:0 -4px 18px #173c2a09}
+ .admin-content :is(.field-label input:not([type=checkbox]):not([type=radio]),.field-label select,.field-label textarea,.MuiInputBase-input),.public-card :is(input,select,textarea),.field-login :is(input,select,textarea),.qr-access-page :is(input,select,textarea),.company-portal :is(input,select,textarea){font-size:16px;min-height:44px}
+ .staff-shell .staff-main :is(.field-label input:not([type=checkbox]):not([type=radio]),.field-label select,.field-label textarea,input:not([type=checkbox]):not([type=radio]),select,textarea){font-size:16px;min-height:44px}
+ .nav-scrim{position:fixed;display:block;z-index:1200;inset:0;background:#141d2580;border:0}
+ .mobile-admin-nav{position:fixed;z-index:30;bottom:0;left:0;right:0;display:flex;justify-content:space-around;gap:3px;padding:7px max(8px,env(safe-area-inset-right)) calc(7px + env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left));background:var(--panel);border-top:1px solid var(--line);box-shadow:0 -4px 18px #172b3c09}
  .mobile-admin-link{display:flex;flex:1;min-width:0;min-height:52px;flex-direction:column;align-items:center;justify-content:center;gap:5px;padding:5px 2px;border:0;border-radius:10px;background:transparent;color:var(--muted);font-size:11px;font-weight:600;text-decoration:none;touch-action:manipulation}
  .mobile-admin-link.active{color:var(--green);background:var(--green-light)}
  .topbar{height:auto;min-height:60px;flex-basis:auto;padding:calc(6px + env(safe-area-inset-top)) 14px 6px}
@@ -86,9 +88,9 @@ img,video,canvas{max-width:100%}
  .attendance-modal,.finance-dialog-backdrop{padding:10px}.attendance-modal>.panel{max-width:100%;max-height:calc(100dvh - 20px);overflow:auto}
  .claim-notification-menu{position:fixed;top:calc(68px + env(safe-area-inset-top));right:12px;left:12px;width:auto}
  .toast{bottom:calc(86px + env(safe-area-inset-bottom));left:12px;right:12px;max-width:none;font-size:13px;line-height:1.5;flex-wrap:wrap}
- .staff-shell .staff-main{padding-bottom:calc(100px + env(safe-area-inset-bottom))}
- .staff-shell .staff-bottom-nav{gap:3px;padding-inline:6px;overflow-x:auto;overscroll-behavior-inline:contain;grid-template-columns:repeat(6,minmax(60px,1fr))!important;justify-content:start;border-radius:16px 16px 0 0}
- .staff-shell .staff-nav-item{min-width:60px;min-height:55px}.staff-shell .staff-nav-item>span{width:44px}.staff-shell .staff-nav-item b{font-size:10px;white-space:normal;text-align:center;line-height:1.25}
+ .staff-shell .staff-main{padding-bottom:calc(20px + env(safe-area-inset-bottom))}
+ .staff-shell .staff-bottom-nav{gap:3px;padding-inline:6px;overflow:hidden;justify-content:stretch;border-radius:16px 16px 0 0}
+ .staff-shell .staff-nav-item{width:100%;min-width:0;min-height:55px;padding-inline:1px}.staff-shell .staff-nav-item>span{width:min(100%,44px)}.staff-shell .staff-nav-item b{max-width:100%;font-size:10px;white-space:normal;text-align:center;line-height:1.25}
  .staff-shell .staff-header-inner{min-height:64px;padding:10px 12px}.staff-shell .staff-brand b{font-size:13px;white-space:normal}.staff-shell .staff-brand small{font-size:8px;letter-spacing:1px}
  .field-login,.login-side{min-height:100dvh}.public-card{max-width:100%}
  .public-footer{padding-bottom:calc(16px + env(safe-area-inset-bottom))}
@@ -99,6 +101,14 @@ img,video,canvas{max-width:100%}
  .finance-stats,.payment-customer-summary,.management-summary-grid{grid-template-columns:minmax(0,1fr)}
  .metric-grid{gap:8px}.metric-top{font-size:10px}.metric-number{font-size:22px}
  .staff-shell .staff-avatar{display:none}.staff-shell .staff-brand b{font-size:12px}
+}
+@media(max-width:800px){
+ .login-page{display:block}
+ .login-visual{display:none}
+ .login-side{min-height:100dvh;align-items:flex-start;padding:25px 20px 70px}
+ .mobile-brand{display:block;position:absolute;top:22px;left:20px}
+ .login-card{margin:105px auto 0}
+ .login-footer{right:20px;left:20px}
 }
 @media(prefers-reduced-motion:reduce){.sidebar,.biz-trend-bars i{transition:none!important}}
 @media print{.mobile-admin-nav,.mobile-drawer-close{display:none!important}.admin-main{padding-bottom:0}}

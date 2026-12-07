@@ -1,0 +1,157 @@
+/* Keep long IDs, upload fields, and nested panels within the phone viewport. */
+:where(.public-page, .company-portal, .staff-shell, .qr-access-page) {
+  inline-size: 100%;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+:is(.public-page, .company-portal, .staff-shell, .qr-access-page) :where(
+  main, section, article, form, fieldset, details, summary, label, dl
+) { min-inline-size: 0; }
+:is(.public-page, .company-portal, .staff-shell, .qr-access-page) :where(h1, h2, h3, p, dd, b, strong, small, a, summary) {
+  overflow-wrap: anywhere;
+}
+:is(.public-page, .company-portal, .staff-shell, .qr-access-page) :where(input, select, textarea, video, iframe) {
+  max-inline-size: 100%;
+  min-inline-size: 0;
+}
+.public-header > .brand { min-inline-size: 0; }
+.public-header .header-label { min-inline-size: 0; text-align: end; }
+.public-header .online-dot, .machine-card-head .machine-icon { flex-shrink: 0; }
+.machine-card-head > span:nth-child(2) { min-inline-size: 0; }
+.machine-card-head .status-pill { max-inline-size: 100%; white-space: normal; }
+
+@media (max-width: 760px) {
+  .public-page .public-header {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 10;
+    min-height: 60px;
+    height: auto;
+    padding: max(10px, env(safe-area-inset-top)) 14px 10px;
+  }
+  .public-page .header-label { font-size: 10px; letter-spacing: .045em; line-height: 1.35; }
+  .machine-view .public-intro { margin-block: 14px 10px; }
+  .machine-view .public-intro > :is(.eyebrow, h1) { display: none; }
+  .machine-view .public-intro p {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+  }
+  .public-page .public-card { width: calc(100% - 24px); min-width: 0; }
+  .public-page .machine-card { padding: 14px; }
+  .public-page .machine-card-head { flex-wrap: wrap; padding-bottom: 12px; }
+  .public-page .flow-wrap { padding-top: 14px; }
+  .public-page .field-grid, .company-portal .field-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .public-page .field-label, .company-portal .field-label, .staff-shell .field-label { font-size: 13px; line-height: 1.5; }
+  .public-page .button, .company-portal .button, .staff-shell .button { min-height: 44px; white-space: normal; }
+  .public-page .sticky-submit, .company-portal .sticky-submit {
+    position: sticky;
+    bottom: max(8px, env(safe-area-inset-bottom));
+    z-index: 2;
+  }
+  .company-portal .cp-header { position: sticky; top: 0; z-index: 12; }
+  .company-portal .cp-header-inner { min-height: 60px; padding-top: max(8px, env(safe-area-inset-top)); }
+  .company-portal .cp-home-action { min-height: 106px; }
+  .company-portal .cp-main { padding-bottom: max(22px, env(safe-area-inset-bottom)); }
+  .company-portal :where(.cp-tickets, .cp-stat, .cp-machine, .cp-home-actions, .cp-machines, .cp-stats) { min-inline-size: 0; }
+  .staff-shell .staff-main { scrollbar-gutter: auto; }
+  .staff-shell .staff-bottom-nav { padding-bottom: max(8px, env(safe-area-inset-bottom)); }
+  .staff-shell .staff-nav-item b { overflow-wrap: anywhere; }
+}
+@media (max-width: 390px) {
+  .public-page .machine-card-head .status-pill { margin-inline-start: auto; }
+  .company-portal .cp-stats { grid-template-columns: minmax(0, 1fr); }
+  .company-portal .cp-ticket { grid-template-columns: auto minmax(0, 1fr); }
+  .company-portal .cp-ticket > .MuiButton-root { grid-column: 2; justify-self: start; }
+  .company-portal .cp-home-action { gap: 10px; }
+}
+
+.cp-mobile-nav { display: none; }
+@media (max-width: 760px) {
+  .company-portal:has(.cp-mobile-nav) .cp-main {
+    padding-bottom: calc(76px + env(safe-area-inset-bottom));
+  }
+  .cp-mobile-nav {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    position: fixed;
+    z-index: 15;
+    bottom: 0;
+    inset-inline: 0;
+    gap: 4px;
+    padding: 5px 8px max(6px, env(safe-area-inset-bottom));
+    border-top: 1px solid var(--line);
+    background: var(--panel);
+  }
+  .cp-mobile-nav > button {
+    display: grid;
+    justify-items: center;
+    align-content: center;
+    gap: 3px;
+    min-height: 50px;
+    border: 0;
+    border-radius: 9px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 700;
+  }
+  .cp-mobile-nav > button[aria-current] { color: var(--green); background: var(--green-light); }
+}
+
+@media (max-width: 319px) {
+  .public-page .public-header, .company-portal .cp-header-inner { padding-inline: 10px; gap: 8px; }
+  .public-header > .brand .company-logo, .company-portal .cp-brand .company-logo { width: 100px; }
+  .public-page .header-label { max-inline-size: 45%; overflow-wrap: anywhere; }
+  .public-page .public-card, .public-page .public-intro { width: calc(100% - 16px); }
+  .public-page .machine-card { padding: 10px; }
+  .public-page .machine-card-head .status-pill { margin-inline-start: 0; }
+  .commissioning-meta .field-label { min-inline-size: 0; }
+  .commissioning-meta input[type="date"] { width: 100%; }
+  .company-portal .cp-home-action { padding-inline: 12px; }
+}
+
+.qr-access-page { padding: 0; }
+.qr-page-header {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 12;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  min-height: 60px;
+  padding: max(10px, env(safe-area-inset-top)) max(14px, calc((100% - 850px) / 2)) 10px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+.qr-page-header a { min-inline-size: 0; }
+.qr-page-header > span { color: var(--muted); font-size: 12px; font-weight: 700; }
+.qr-access-content {
+  grid-template-columns: minmax(0, 1fr);
+  padding: 16px 12px max(20px, env(safe-area-inset-bottom));
+  min-inline-size: 0;
+}
+.qr-camera :is(img, video, canvas, select, input) { max-inline-size: 100%; }
+.qr-camera :is(button, a, span) { white-space: normal; overflow-wrap: anywhere; }
+
+@media (max-width: 760px) {
+  :is(.qr-access-page, .staff-shell) .qr-management { padding: clamp(10px, 4vw, 18px); }
+  :is(.qr-access-page, .staff-shell, .company-portal) :where(.flow-wrap, .form-stack, .field-grid, .table-scroll, .qr-scan-details, .qr-detail-item) {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+  }
+  .qr-scan-details h1 { font-size: clamp(21px, 6.2vw, 26px); }
+  .qr-role-logins a { min-block-size: 44px; display: inline-flex; align-items: center; }
+  .qr-access-page .button, .qr-access-page .qr-role-logins a { white-space: normal; overflow-wrap: anywhere; }
+  :is(.qr-access-page, .company-portal, .staff-shell, .public-page) input[type="file"] { inline-size: 100%; }
+  .staff-shell :where(.payment-page-heading, .sales-register-heading, .field-quote-actions, .finance-actions, .attendance-actions) { flex-wrap: wrap; }
+}
+@media (max-width: 340px) {
+  .qr-page-header .company-logo { width: 109px; }
+  :is(.public-page, .company-portal, .staff-shell, .qr-access-page) .field-grid { grid-template-columns: minmax(0, 1fr); }
+  .qr-access-page .attendance-actions > .button { width: 100%; }
+}

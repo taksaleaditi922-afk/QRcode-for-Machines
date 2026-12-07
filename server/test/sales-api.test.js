@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import express from 'express';
 import mongoose from 'mongoose';
 import jwt from 'jsonwebtoken';
-import { MongoMemoryReplSet } from 'mongodb-memory-server';
+import { createMySqlFixture } from './mysql-fixture.js';
+import { connectMySql, disconnectMySql } from '../src/mysql-database.js';
 import salesRouter from '../src/sales-routes.js';
 import fieldRouter from '../src/field-routes.js';
 import authRouter from '../src/routes.js';
@@ -14,9 +15,9 @@ import { Product, Quotation, SalesOrder, SalesCustomer, SalesRole } from '../src
 import { randomUUID } from 'node:crypto';
 import ExcelJS from 'exceljs';
 test('separate sales login, shared directory, audited edits, read-only quotations and admin handoff', { timeout: 120000 }, async () => {
-  const mongo = await MongoMemoryReplSet.create({ replSet: { count: 1 } }); let server;
+  const database = await createMySqlFixture(); let server;
   try {
-    await mongoose.connect(mongo.getUri()); await Promise.all([Quotation.init(), SalesOrder.init(), Machine.init()]);
+    await connectMySql(database.uri); await Promise.all([Quotation.init(), SalesOrder.init(), Machine.init()]);
     const passwordHash = await User.hashPassword('FieldPassword123!');
     const admin = await User.create({ name: 'Admin', email: 'admin@test.invalid', role: 'admin', passwordHash });
     const sales = await User.create({ name: 'Sales One', email: 'sales@test.invalid', role: 'sales', passwordHash });
@@ -48,7 +49,7 @@ test('separate sales login, shared directory, audited edits, read-only quotation
       assert.ok(directory.data.items.every(i => !('changeHistory' in i))); assert.ok(directory.data.items.some(i => i.name === 'Existing registered customer'));
     }
     const edit = { ...c.data, name: 'Updated workshop', version: 1, grade: 'A', creditLimit: 999999 };
-    assert.equal((await call(engineer, `/field/customers/crm/${c.data._id}`, 'PATCH', { ...edit, version: 999 })).status, 409);
+    assert.equal((await call(engineer, `/field/customers/crm/${c.data._id}`, 'PATCH', { ...edit, version: 999 })).status, 403);
     assert.equal((await call(service, `/field/customers/crm/${c.data._id}`, 'PATCH', edit)).status, 403);
     const edited = await call(sales, `/field/customers/crm/${c.data._id}`, 'PATCH', edit); assert.equal(edited.status, 200); assert.equal(edited.data.grade, 'C'); assert.equal(edited.data.creditLimit, 1000);
     assert.equal((await call(other, `/field/customers/crm/${c.data._id}`, 'PATCH', edit)).status, 409);
@@ -109,7 +110,8 @@ test('separate sales login, shared directory, audited edits, read-only quotation
     assert.ok(reassignedArchive.data.items.some(item => item.assignment.engineer._id === engineerDoc.id));
     assert.ok(reassignedArchive.data.items.some(item => item.assignment.engineer._id === replacementEngineer.id));
     const ordersAfterMachineAssignments = await call(admin, '/sales/orders');
-    assert.equal(ordersAfterMachineAssignments.data.items.some(item => item._id === order.data._id), false);
+    assert.equal(ordersAfterMachineAssignments.data.items.some(item => item._id === order.data._id), true);
+    const visibleAssignedOrder=ordersAfterMachineAssignments.data.items.find(item=>item._id===order.data._id);assert.equal(visibleAssignedOrder.machines.find(item=>item._id===machine.id).assignedEngineer.name,engineerDoc.name);
     assert.equal(ordersAfterMachineAssignments.data.total, 1);
     assert.equal(await EngineerNotification.countDocuments({ engineer: replacementEngineer._id, readAt: null }), 1);
     const assignedJobs = await call(engineer, '/engineer/assigned-installations');
@@ -127,6 +129,14 @@ test('separate sales login, shared directory, audited edits, read-only quotation
     assert.equal((await call(admin, `/engineer/notifications/${notices.data.items[0]._id}/read`, 'POST')).status, 403);
     assert.equal((await call(engineer, `/engineer/notifications/${notices.data.items[0]._id}/read`, 'POST')).status, 200);
     assert.equal((await call(engineer, '/engineer/notifications')).data.unreadCount, 0);
+    const machineAssignPath=`/sales/orders/${order.data._id}/machines/${machine.id}/assign`;
+    assert.equal((await call(sales,machineAssignPath,'POST',{engineer:engineerDoc.id})).status,403);
+    await Machine.updateOne({_id:machine._id},{$set:{qrDeletedAt:new Date()}});
+    assert.equal((await call(admin,`/sales/qr-archive/${machine.id}/assign`,'POST',{engineer:engineerDoc.id})).status,404);
+    assert.equal((await call(admin,machineAssignPath,'POST',{engineer:engineerDoc.id})).status,200);
+    assert.equal((await call(admin,`/sales/orders/${new mongoose.Types.ObjectId()}/machines/${machine.id}/assign`,'POST',{engineer:engineerDoc.id})).status,404);
+    await Machine.updateOne({_id:machine._id},{$set:{qrDeletedAt:null}});
+
     const crmDelete = `/field/customers/crm/${c.data._id}`;
     for (const person of [sales, service, engineer]) assert.equal((await call(person, crmDelete, 'DELETE', { version: edited.data.version })).status, 403);
     assert.equal((await call(admin, crmDelete, 'DELETE', { version: 1 })).status, 409);
@@ -162,6 +172,11 @@ test('separate sales login, shared directory, audited edits, read-only quotation
     assert.equal((await call(sales, `/sales/customers/${createdCustomer.data._id}/purchases`, 'POST', { product: product.id, purchaseDate: '2024-01-15', quantity: 2, serialNumber: 'PAST-SERIAL', warrantyEndDate: '2026-01-15' })).status, 403);
     const mappedPurchase = await call(admin, `/sales/customers/${createdCustomer.data._id}/purchases`, 'POST', { product: product.id, purchaseDate: '2024-01-15', quantity: 2, serialNumber: 'PAST-SERIAL', warrantyEndDate: '2026-01-15' });
     assert.equal(mappedPurchase.status, 201); assert.equal(mappedPurchase.data.purchaseHistory[0].productName, 'Lift');
+    assert.equal(mappedPurchase.data.purchaseHistory[0].warrantyExpiryDate, '2025-01-15');
+    const purchaseId = mappedPurchase.data.purchaseHistory[0]._id;
+    const updatedPurchase = await call(admin, `/sales/customers/${createdCustomer.data._id}/purchases/${purchaseId}`, 'PATCH', { purchaseDate: '2025-01-15', installationDate: '2024-01-31' });
+    assert.equal(updatedPurchase.status, 200, updatedPurchase.data.message);
+    assert.equal(updatedPurchase.data.purchaseHistory[0].warrantyExpiryDate, '2025-04-30');
     assert.equal(await Quotation.countDocuments(), quotesBeforePurchaseMap); assert.equal(await SalesOrder.countDocuments(), ordersBeforePurchaseMap);
     assert.equal((await call(admin, `/sales/customers/${createdCustomer.data._id}/qr-codes`)).status, 200);
     assert.deepEqual((await call(admin, `/sales/customers/${createdCustomer.data._id}/qr-codes`)).data.items, []);
@@ -259,5 +274,5 @@ test('separate sales login, shared directory, audited edits, read-only quotation
     assert.equal((await call(null, '/admin/engineer-attendance')).status, 401);
     await Engineer.updateOne({ _id: engineer.id }, { active: false }); assert.equal((await call(engineer, '/field/customers')).status, 403); assert.equal((await call(engineer, '/engineer/attendance')).status, 403);
     await User.updateOne({ _id: sales.id }, { role: 'service' }); assert.equal((await call(sales, '/field/customers')).status, 200); assert.equal((await call(sales, '/field/quotations')).status, 403);
-  } finally { if (server) await new Promise(resolve => server.close(resolve)); await mongoose.disconnect(); await mongo.stop(); }
+  } finally { if (server) await new Promise(resolve => server.close(resolve)); await disconnectMySql(); await database.stop(); }
 });

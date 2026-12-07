@@ -1,21 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
-import mongoose from 'mongoose';
 import jwt from 'jsonwebtoken';
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import { createMySqlFixture } from './mysql-fixture.js';
+import { connectMySql, disconnectMySql } from '../src/mysql-database.js';
 import router from '../src/routes.js';
+import assignmentRouter from '../src/installation-assignment-routes.js';
 import { config } from '../src/config.js';
-import { Customer, Machine, Ticket, User } from '../src/models.js';
+import { Customer, Machine, Ticket, User, Engineer, EngineerNotification } from '../src/models.js';
 import { QrCode } from '../src/qr/qr-model.js';
 import { SalesCustomer } from '../src/sales-models.js';
 import { phoneHash } from '../src/qr/scan-service.js';
 
 test('customer selects owned affected products; snapshots, server time, retries and privacy are preserved', { timeout: 120000 }, async () => {
-  const mongo = await MongoMemoryServer.create(); let server;
+  const database = await createMySqlFixture(); let server;
   const recipients = config.backOfficeEmails; config.backOfficeEmails = [];
   try {
-    await mongoose.connect(mongo.getUri()); await Ticket.init();
+    await connectMySql(database.uri); await Ticket.init();
     const crm = await SalesCustomer.create({ name: 'Workshop', mobile: '9000000041', address: 'Workshop road Thane' });
     const [one, two, stranger, uninstalled] = await Machine.create([
       { machineCode: 'SERVICE001', status: 'registered', productType: 'Lift', model: 'L4', serialNumber: 'LIFT-100', salesCustomer: crm._id },
@@ -28,7 +29,7 @@ test('customer selects owned affected products; snapshots, server time, retries 
       { name: 'Workshop', mobile: '9000000041', machine: two._id, serialNumber: two.serialNumber },
       { name: 'Other', mobile: '9000000042', machine: stranger._id, serialNumber: stranger.serialNumber }
     ]);
-    const app = express(); app.use(express.json()); app.use(router); app.use((e, _req, res, _next) => res.status(e.status || 500).json({ message: e.message }));
+    const app = express(); app.use(express.json()); app.use(router); app.use(assignmentRouter); app.use((e, _req, res, _next) => res.status(e.status || 500).json({ message: e.message }));
     server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
     const token = (machine, owner) => jwt.sign({ role: 'machine-customer', identityVerified: 'otp', machine: machine.id, customerId: owner.id, phoneHash: phoneHash(owner.mobile) }, config.jwtSecret);
     const ownToken = token(one, customer);
@@ -55,6 +56,32 @@ test('customer selects owned affected products; snapshots, server time, retries 
     assert.equal((await call(adminToken, '/tickets/' + qrSaved.id)).data.ticket.customer.mobile, crm.mobile);
     assert.equal((await call(qrToken, '/tickets/mine')).data.items.length, 1);
     assert.equal((await call(qrToken, '/tickets', { ...body, machineId: stranger.id, affectedMachineIds: [stranger.id] })).status, 403);
+    const engineer = await Engineer.create({ name: 'Assigned technician', mobile: '9000000061' });
+    const otherEngineer = await Engineer.create({ name: 'Other technician', mobile: '9000000062' });
+    const engineerToken = jwt.sign({ id: engineer.id, role: 'engineer' }, config.jwtSecret);
+    const otherEngineerToken = jwt.sign({ id: otherEngineer.id, role: 'engineer' }, config.jwtSecret);
+    const assign = () => fetch(`http://127.0.0.1:${server.address().port}/tickets/${qrSaved.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + adminToken }, body: JSON.stringify({ assignedEngineer: engineer.id }) });
+    assert.equal((await assign()).status, 200);
+    assert.equal((await assign()).status, 200);
+    const notifications = await call(engineerToken, '/engineer/notifications');
+    assert.equal(notifications.data.unreadCount, 1);
+    assert.equal(notifications.data.items[0].type, 'service');
+    assert.equal(notifications.data.items[0].ticketNumber, qrSaved.ticketNumber);
+    assert.equal(await EngineerNotification.countDocuments({ engineer: engineer._id }), 1, 'saving unchanged assignment must not duplicate notifications');
+    assert.equal((await call(otherEngineerToken, '/engineer/notifications')).data.items.length, 0);
+    assert.equal((await call(engineerToken, '/engineer/tickets')).data.items[0].ticketNumber, qrSaved.ticketNumber);
+    assert.equal((await call(otherEngineerToken, '/engineer/tickets')).data.items.length, 0);
+    const companyToken = jwt.sign({ role: 'company-customer', identityVerified: 'otp', phoneHash: phoneHash(crm.mobile) }, config.jwtSecret);
+    const companyHistory = await call(companyToken, '/tickets/mine');
+    assert.equal(companyHistory.status, 200);
+    const tracked = companyHistory.data.items.find(ticket => ticket.ticketNumber === qrSaved.ticketNumber);
+    assert.equal(tracked.status, 'Assigned');
+    assert.equal(tracked.assignedEngineer.name, engineer.name);
+    assert.equal(tracked.assignedEngineer.mobile, undefined, 'customer tracking exposes only the engineer display name');
+    const statusResponse = await fetch(`http://127.0.0.1:${server.address().port}/engineer/tickets/${qrSaved.id}/status`, { method: 'PATCH', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + engineerToken }, body: JSON.stringify({ status: 'In Progress' }) });
+    assert.equal(statusResponse.status, 200);
+    assert.equal((await call(companyToken, '/tickets/mine')).data.items.find(ticket => ticket.ticketNumber === qrSaved.ticketNumber).status, 'In Progress');
+    assert.equal((await call(token(stranger, other), '/tickets/mine')).data.items.length, 0);
     await QrCode.updateOne({ _id: qr._id }, { $inc: { version: 1 } }); assert.equal((await call(qrToken, '/tickets/products')).status, 403);
-  } finally { config.backOfficeEmails = recipients; if (server) await new Promise(resolve => server.close(resolve)); await mongoose.disconnect(); await mongo.stop(); }
+  } finally { config.backOfficeEmails = recipients; if (server) await new Promise(resolve => server.close(resolve)); await disconnectMySql(); await database.stop(); }
 });

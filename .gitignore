@@ -13,3 +13,4 @@ server/private-receipts/
 /tmp/
 
 /output/
+/.local-mysql/

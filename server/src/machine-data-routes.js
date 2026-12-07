@@ -1,3 +1,4 @@
+import { machineWarranty } from './machine-warranty.js';
 import { Router } from 'express';
 import { randomUUID } from 'node:crypto';
 import mongoose from 'mongoose';
@@ -16,8 +17,9 @@ export function machineValues(input) {
   if (!String(input.serialNumber || '').trim() || String(input.serialNumber).length > 200) throw fail('Enter a serial number (up to 200 characters).');
   if (String(input.modelNumber || '').length > 200) throw fail('Model number is too long.');
   const data = { product: input.product, serialNumber: String(input.serialNumber).trim(), modelNumber: String(input.modelNumber || '').trim(), coverageStatus: input.coverageStatus || 'Warranty' };
+  if (Object.hasOwn(input, 'invoiceNumber')) { if (typeof input.invoiceNumber !== 'string' || input.invoiceNumber.trim().length > 100) throw fail('Enter an invoice number up to 100 characters.'); data.invoiceNumber = input.invoiceNumber.trim(); }
   if (!['Warranty', 'AMC', 'Out of Warranty'].includes(data.coverageStatus)) throw fail('Choose Warranty, AMC or Out of Warranty.');
-  for (const key of ['purchaseDate', 'manufacturingDate', 'installationDate']) {
+  for (const key of ['purchaseDate', 'manufacturingDate', 'installationDate', ...(Object.hasOwn(input, 'invoiceDate') ? ['invoiceDate'] : [])]) {
     if (!input[key]) { data[key] = null; continue; }
     const date = String(input[key]);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0, 10) !== date) throw fail(`Enter a valid ${key}.`);
@@ -45,7 +47,7 @@ router.get('/machine-lookup', asyncHandler(async(req,res)=>{
 }));
 router.get('/customers/:type/:id/machines', asyncHandler(async (req, res) => {
   const customer = await customerFor(req.params.type, req.params.id);
-  res.json({ items: await Machine.find(relation(req.params.type, customer)).select('product productType serialNumber model modelNumber purchaseDate manufacturingDate installationDate coverageStatus status machineCode').sort({ createdAt: -1 }), products: await Product.find({ active: true, itemType: { $ne: 'service' } }).select('name model itemCode').sort({ name: 1 }) });
+  res.json({ items: (await Machine.find(relation(req.params.type, customer)).select('product productType serialNumber model modelNumber purchaseDate manufacturingDate installationDate invoiceNumber invoiceDate coverageStatus status machineCode').sort({ createdAt: -1 }).lean()).map(item => ({ ...item, ...(req.user.role === 'admin' ? machineWarranty(item) : {}) })), products: await Product.find({ active: true, itemType: { $ne: 'service' } }).select('name model itemCode').sort({ name: 1 }) });
 }));
 async function saveMachine({ type, customer, input, actor, id }) {
   const data = machineValues(input);
@@ -67,7 +69,8 @@ router.patch('/customers/:type/:id/machines/:machineId', allowRoles('admin'), as
   res.json(await saveMachine({ type: req.params.type, customer: await customerFor(req.params.type, req.params.id), input: req.body, actor: req.user.id, id: req.params.machineId }));
 }));
 const columns = ['customerPhone', 'productCode', 'serialNumber', 'modelNumber', 'purchaseDate', 'manufacturingDate', 'installationDate', 'coverageStatus'];
-router.get('/machine-import/template', allowRoles('admin'), (_req, res) => res.type('text/csv').attachment('machine-mapping-template.csv').send('\uFEFF' + columns.join(',') + '\r\n'));
+const invoiceColumns = ['invoiceNumber', 'invoiceDate'];
+router.get('/machine-import/template', allowRoles('admin'), (_req, res) => res.type('text/csv').attachment('machine-mapping-template.csv').send('\uFEFF' + [...columns, ...invoiceColumns].join(',') + '\r\n'));
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 1 } }).single('file');
 router.post('/machine-import', allowRoles('admin'), upload, asyncHandler(async (req, res) => {
   if (!req.file) throw fail('Upload a CSV or XLSX file.');
@@ -79,7 +82,7 @@ router.post('/machine-import', allowRoles('admin'), upload, asyncHandler(async (
   } catch(error) { throw fail(error.status ? error.message : 'This file could not be read. Use the CSV/XLSX template.'); }
   if (!sheet || sheet.rowCount > 501) throw fail('Import up to 500 rows.');
   const headers = sheet.getRow(1).values.slice(1).map(value => String(value || '').replace(/^\uFEFF/, '').trim());
-  if (columns.some(column => !headers.includes(column)) || headers.length !== columns.length || new Set(headers).size !== headers.length) throw fail('Use the machine mapping template headers.');
+  if (columns.some(column => !headers.includes(column)) || headers.some(column => ![...columns, ...invoiceColumns].includes(column)) || new Set(headers).size !== headers.length) throw fail('Use the machine mapping template headers.');
   const [crm, registered, products] = await Promise.all([SalesCustomer.find({ deletedAt: null }), Customer.find({ deletedAt: null }), Product.find({ active: true, itemType: { $ne: 'service' } })]);
   const registeredMachines=await Machine.find({_id:{$in:registered.map(customer=>customer.machine).filter(Boolean)}}).select('salesCustomer').lean();
   const identities = [...crm.map(customer=>({ type:'crm', customer })), ...registered.filter(customer=>!registeredMachines.find(machine=>String(machine._id)===String(customer.machine))?.salesCustomer).map(customer=>({ type:'registered', customer }))];
