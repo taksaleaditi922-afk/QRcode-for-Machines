@@ -10,8 +10,9 @@ import { machineWarranty } from './machine-warranty.js';
 import { Router } from 'express';
 import { body, param, query } from 'express-validator';
 import jwt from 'jsonwebtoken';
-import { User, Engineer, Customer } from './models.js';
-import { SalesCustomer, Quotation } from './sales-models.js';
+import { User, Engineer, Customer, Installation, Ticket } from './models.js';
+import { SalesCustomer, Quotation, SalesOrder } from './sales-models.js';
+import { CustomerVisit } from './customer-visit-model.js';
 import { phoneKey } from './qr/scan-service.js';
 import { config } from './config.js';
 import { authenticate, asyncHandler, validate } from './middleware.js';
@@ -39,6 +40,32 @@ router.use('/field', authenticate, asyncHandler(async (req, _res, next) => {
   } next();
 }));
 router.get('/field/session', (req, res) => res.json({ user: { id: String(req.fieldUser._id), role: req.fieldUser.role, name: req.fieldUser.name } }));
+router.get('/field/history', asyncHandler(async (req, res) => {
+  const { role, _id } = req.fieldUser;
+  if (!['engineer', 'sales'].includes(role)) throw fail('Staff access required.', 403);
+  const access = await accessFor({ role, id: String(_id) });
+  const visits = await CustomerVisit.find({ employee: _id, employeeRole: role }).select('customerName punchInAt punchOutAt active').sort({ punchInAt: -1 }).lean();
+  const items = visits.map(visit => ({ id: String(visit._id), type: 'Visit', date: visit.punchInAt, title: visit.customerName || 'Customer visit', status: visit.active ? 'In progress' : 'Completed', details: visit.punchOutAt ? `Departed ${new Date(visit.punchOutAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}` : 'Visit in progress' }));
+  if (role === 'engineer') {
+    const [installations, tickets] = await Promise.all([
+      Installation.find({ engineer: _id }).select('customerName productType model serialNumber installationDate serviceReport.reportText serviceReport.engineerRemark').sort({ installationDate: -1 }).lean(),
+      Ticket.find({ $or: [{ assignedEngineer: _id }, { 'serviceReport.submittedBy': _id }] }).select('ticketNumber issueCategory status description serviceReport.reportText serviceReport.submittedBy updatedAt createdAt').sort({ updatedAt: -1 }).lean()
+    ]);
+    items.push(...installations.map(record => ({ id: String(record._id), type: 'Installation', date: record.installationDate, title: record.productType || 'Installation', customer: record.customerName, status: 'Completed', details: [record.model, record.serialNumber && `Serial: ${record.serialNumber}`, record.serviceReport?.engineerRemark, record.serviceReport?.reportText].filter(Boolean).join(' · ') })));
+    items.push(...tickets.map(ticket => ({ id: String(ticket._id), type: 'Service', date: ticket.updatedAt || ticket.createdAt, title: ticket.ticketNumber || 'Service ticket', customer: '', status: ticket.status, details: [ticket.issueCategory, ticket.description, String(ticket.serviceReport?.submittedBy || '') === String(_id) && ticket.serviceReport?.reportText].filter(Boolean).join(' · ') })));
+  } else {
+    const [quotations, orders, customers] = await Promise.all([
+      access['sales.quotations'] === 'hidden' ? [] : Quotation.find({ salesperson: _id, deletedAt: null }).select('number status totals customerSnapshot createdAt').sort({ createdAt: -1 }),
+      access['sales.quotations'] === 'hidden' ? [] : SalesOrder.find({ salesperson: _id }).select('number status total createdAt').sort({ createdAt: -1 }).lean(),
+      SalesCustomer.find({ createdBy: _id, deletedAt: null }).select('name createdAt').sort({ createdAt: -1 })
+    ]);
+    items.push(...quotations.map(doc => { const record = doc.toJSON({ getters: true }); return { id: String(record._id), type: 'Quotation', date: record.createdAt, title: record.number || 'Quotation', customer: record.customerSnapshot?.name, status: record.status, details: record.totals?.total != null ? `Total: ₹${Number(record.totals.total).toLocaleString('en-IN')}` : '' }; }));
+    items.push(...orders.map(order => ({ id: String(order._id), type: 'Order', date: order.createdAt, title: order.number || 'Order', status: order.status, details: order.total != null ? `Total: ₹${Number(order.total).toLocaleString('en-IN')}` : '' })));
+    items.push(...customers.map(doc => { const record = doc.toJSON({ getters: true }); return { id: String(record._id), type: 'Customer', date: record.createdAt, title: record.name, status: 'Added' }; }));
+  }
+  items.sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0));
+  res.set('Cache-Control', 'private, no-store').json({ items });
+}));
 router.get('/field/location/reverse', [query('latitude').isFloat({ min: -90, max: 90 }), query('longitude').isFloat({ min: -180, max: 180 }), validate], asyncHandler(async (req, res) => {
   if (!['admin', 'sales', 'engineer'].includes(req.fieldUser.role)) throw fail('Location lookup is available to admin, sales and engineers only.', 403);
   res.json(await reverseGeocode(req.query.latitude, req.query.longitude));

@@ -4,14 +4,14 @@ import EngineerNotifications from './EngineerNotifications.jsx';
 import QRQueue from './qr/QRQueue.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { CalendarDays, ClipboardList, FileText, LogOut, Receipt, MapPin, Wallet, Users, WifiOff, Wrench } from 'lucide-react';
+import { CalendarDays, ClipboardList, FileText, LogOut, Receipt, MapPin, Wallet, Users, WifiOff, Wrench, History } from 'lucide-react';
 import './staff-app.css';
 export default function FieldAppShell({ role = 'sales', user, active, onLogout, access, hideNavigation = false, children }) {
   const engineer = role === 'engineer'; const location = useLocation(); const scrollArea = useRef(null); const shell = useRef(null);
   const [online, setOnline] = useState(() => typeof navigator === 'undefined' || navigator.onLine !== false);
   const navigation = engineer
     ? [{ key: 'jobs', label: 'Jobs', to: '/engineer', Icon: ClipboardList }, { key: 'assignments', label: 'Installations', to: '/engineer/assignments', Icon: Wrench }, { key: 'attendance', label: 'Attendance', to: '/engineer/attendance', Icon: CalendarDays }, { key: 'expenses', label: 'Expenses', to: '/engineer/expenses', Icon: Receipt }]
-    : [{ key: 'customers', label: 'Customers', to: '/sales', Icon: Users }, { key: 'documents', label: 'Documents', to: '/sales/documents', Icon: FileText }, { key: 'nearby', label: 'Nearby', to: '/sales/nearby', Icon: MapPin }, { key:'quotations',label:'Quotations',to:'/sales/quotations',Icon:FileText }, { key: 'payments', label: 'Payments', to: '/sales/payments', Icon: Wallet }, { key: 'expenses', label: 'Expense claims', to: '/sales/expenses', Icon: Receipt }, { key: 'attendance', label: 'Attendance', to: '/sales/attendance', Icon: ClipboardList }];
+    : [{ key: 'customers', label: 'Customers', to: '/sales', Icon: Users }, { key: 'documents', label: 'Documents', to: '/sales/documents', Icon: FileText }, { key: 'history', label: 'History', to: '/sales/history', Icon: History }, { key: 'nearby', label: 'Nearby', to: '/sales/nearby', Icon: MapPin }, { key:'quotations',label:'Quotations',to:'/sales/quotations',Icon:FileText }, { key: 'payments', label: 'Payments', to: '/sales/payments', Icon: Wallet }, { key: 'expenses', label: 'Expense claims', to: '/sales/expenses', Icon: Receipt }, { key: 'attendance', label: 'Attendance', to: '/sales/attendance', Icon: ClipboardList }];
   const items = navigation.filter(({ key }) => (key !== 'attendance' || access?.['attendance.page'] !== 'hidden') && (key !== 'quotations' || access?.['sales.quotations'] !== 'hidden'));
   useEffect(() => { if (user) localStorage.setItem('vr1-active-role', role); }, [role, user?.id]);
   useEffect(() => {

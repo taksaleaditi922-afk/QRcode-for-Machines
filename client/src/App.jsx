@@ -75,6 +75,8 @@ export default function App() {
     <Route path="/sales/quotations/*" element={<FieldPortal quotations />} />
     <Route path="/sales/payments" element={<FieldPortal payments />} />
     <Route path="/sales/documents" element={<FieldPortal documents />} />
+    <Route path="/sales/history" element={<FieldPortal history />} />
+    <Route path="/engineer/history" element={<FieldPortal engineer history />} />
     <Route path="/engineer/documents" element={<FieldPortal engineer documents />} />
     <Route path="/sales/nearby" element={<FieldPortal nearby />} />
     <Route path="/engineer/nearby" element={<Navigate to="/engineer" replace />} />
