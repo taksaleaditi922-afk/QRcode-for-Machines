@@ -1,4 +1,4 @@
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useEffect, useState } from 'react';
 import { request } from './api.js';
 import { groupInstallationMachines } from './installation-groups.js';
@@ -8,6 +8,7 @@ export const groupEngineerAssignments = items => groupInstallationMachines(items
 
 export default function EngineerAssignments({ token }) {
   const navigate = useNavigate();
+  const location = useLocation();
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState('');
@@ -52,6 +53,7 @@ export default function EngineerAssignments({ token }) {
   return <section className="engineer-assignments">
     <Link className="button button-outline button-sm" to="/engineer">My service tickets</Link>
     <div className="staff-welcome"><span className="eyebrow">YOUR WORK QUEUE</span><h1>My assigned installations</h1><p>Your assigned machines are listed below. Start or open a machine to complete its installation.</p></div>
+    {location.state?.notice && <div className="info-note" role="status">{location.state.notice}</div>}
     {loading && <p role="status">Loading assigned installations…</p>}
     {error && <div className="alert-error" role="alert">{error}</div>}
     {!loading && !items.length && !error && <section className="panel"><p className="muted">You do not have any assigned installations right now.</p></section>}
@@ -62,6 +64,7 @@ export default function EngineerAssignments({ token }) {
         <header><div><span className="eyebrow">{group.machines[0].quotation?.number || group.machines[0].orderNumber}</span><h2>{group.machines[0].customer?.name || 'Customer'}</h2></div><span className="role-pill">{inProgress ? `${inProgress} in progress` : 'Assigned'}</span></header>
         <p>{group.machines[0].customer?.address || 'No address recorded'}</p>
         <div className="engineer-assignment-product"><b>{group.productType}{group.model ? ` - ${group.model}` : ''}</b><small>{group.machines.length} {group.machines.length === 1 ? 'machine' : 'machines'}</small></div>
+        {group.machines.some(item => item.extendedWarranty === true) && <p className="info-note">Extended warranty recorded by sales. Check the agreed coverage terms.</p>}
         {machine && <button className="button button-outline" disabled={busy === group.key} onClick={() => openInstallation(group)}>{busy === group.key ? 'Opening…' : machine.installationStatus === 'In progress' ? 'Continue installation' : 'Start installation'}</button>}
       </article>;
     })}

@@ -43,6 +43,15 @@ test('existing machine keeps the installation lookup', async () => {
   assert.deepEqual(result, { session, lookup });
 });
 
+test('a valid engineer signs in even when the scanned installation belongs to another engineer', async () => {
+  const session = { token: 'engineer-session', user: { role: 'engineer' } };
+  const result = await signInForInstallation(async path => {
+    if (path.includes('/login')) return session;
+    throw Object.assign(new Error('Assigned elsewhere'), { status: 403, code: 'INSTALLATION_ASSIGNED_ELSEWHERE' });
+  }, {}, 'OTHER');
+  assert.deepEqual(result, { session, lookup: null, reason: 'INSTALLATION_ASSIGNED_ELSEWHERE' });
+});
+
 test('invalid credentials and lookup authorization/server errors do not recover', async () => {
   for (const status of [401, 403, 500]) {
     const error = Object.assign(new Error('Rejected'), { status });

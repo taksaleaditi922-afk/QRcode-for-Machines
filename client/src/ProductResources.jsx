@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { request } from './api.js';
 
-const types = ['Periodic maintenance tips', 'Preventive maintenance guidelines', 'Service/repair manual', 'Spare parts manual', 'User manual'];
+const types = ['Maintenance schedule', 'Periodic maintenance tips', 'Preventive maintenance guidelines', 'Service/repair manual', 'Spare parts manual', 'User manual'];
 const lists = [['preInstallationChecklist', 'Pre-installation checklist'], ['packingList', 'Packing list']];
 const presets = [6, 12, 24, 36];
 
@@ -56,8 +57,8 @@ export function ResourceEditor({ form, change, productId, onUploadState }) {
     {form.video && <button type="button" onClick={() => change('video', null)}>Remove {form.video.name}</button>}
     <label className="field-label">Video URL<input type="url" value={form.videoUrl || ''} onChange={event => change('videoUrl', event.target.value || null)} /></label>
     <label className="field-label">Document type<select value={type} onChange={event => setType(event.target.value)}>{types.map(value => <option key={value}>{value}</option>)}</select></label>
-    <label className="field-label">Attach PDF documents<input type="file" multiple disabled={uploading} accept="application/pdf" onChange={event => upload(event, 'documents')} /></label>
-    {(form.documents || []).map(doc => <div key={doc.file}>{doc.type} · {doc.name} <button type="button" disabled={uploading} onClick={() => change('documents', form.documents.filter(item => item.file !== doc.file))}>Remove</button></div>)}
+    <label className="field-label">Attach PDF or image documents<input type="file" multiple disabled={uploading} accept="application/pdf,image/jpeg,image/png,image/webp" onChange={event => upload(event, 'documents')} /></label>
+    {(form.documents || []).map(doc => <div key={doc.file} className="form-stack compact"><div>{doc.type} · {doc.name} <button type="button" disabled={uploading} onClick={() => change('documents', form.documents.filter(item => item.file !== doc.file))}>Remove</button></div>{doc.type === 'Maintenance schedule' && <label className="field-label">Valid until (optional)<input type="date" value={doc.validUntil || ''} disabled={uploading} onChange={event => change('documents', form.documents.map(item => item.file === doc.file ? { ...item, validUntil: event.target.value || null } : item))} /></label>}</div>)}
     {productId && <ResourceLinks id={productId} />}
     {uploading && <p role="status">Uploading files…</p>}
     {error && <p className="alert-error" role="alert">{error}</p>}
@@ -131,8 +132,10 @@ export function ResourceLinks({ id, token, customer = false, resources: supplied
     {!customer && resources?.warrantyMonths != null && <small>Catalogue warranty period {resources.warrantyMonths} months</small>}
     {!customer && resources?.manufacturingDate && <small>Manufacturing date {resources.manufacturingDate}</small>}
     {!customer && <InstallationLists resources={resources} />}
-    {resources?.diagram && <button type="button" className="button button-outline button-sm" onClick={() => open(resources.diagram)}>Download product diagram</button>}
-    {resources?.documents?.map(file => <button type="button" className="button button-outline button-sm" key={file.file} onClick={() => open(file)}>{file.type} · {file.name}</button>)}
+    {resources?.diagram?.documentId && <Link className="button button-outline button-sm" to={localStorage.getItem('vr1-active-role') === 'engineer' ? '/engineer/documents' : '/sales/documents'}>View product documents</Link>}
+    {resources?.diagram?.file && <button type="button" className="button button-outline button-sm" onClick={() => open(resources.diagram)}>Download product diagram</button>}
+    {resources?.documents?.some(file => file.documentId) && !resources?.diagram?.documentId && <Link className="button button-outline button-sm" to={localStorage.getItem('vr1-active-role') === 'engineer' ? '/engineer/documents' : '/sales/documents'}>View product documents</Link>}
+    {resources?.documents?.filter(file => file.file).map(file => <button type="button" className="button button-outline button-sm" key={file.file} onClick={() => open(file)}>{file.type} · {file.name}</button>)}
     {resources?.video && <button type="button" className="button button-outline button-sm" onClick={() => open(resources.video, true)}>Play product video</button>}
     {video && <video controls src={video} style={{ maxWidth: '100%' }} />}
     {resources?.videoUrl && <a href={resources.videoUrl} target="_blank" rel="noreferrer">Open product video</a>}

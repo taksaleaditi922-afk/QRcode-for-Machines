@@ -7,7 +7,8 @@ import jwt from 'jsonwebtoken';
 import { createMySqlFixture } from './mysql-fixture.js';
 import { connectMySql, disconnectMySql } from '../src/mysql-database.js';
 import { accessRouter } from '../src/access-control.js';
-import { resourceRouter } from '../src/product-resources.js';
+import { resourceRouter, productResourceFields } from '../src/product-resources.js';
+import { documentPermission } from '../src/document-permissions.js';
 import companyRouter from '../src/company-routes.js';
 import machineRouter, { machineValues } from '../src/machine-data-routes.js';
 import fieldRouter from '../src/field-routes.js';
@@ -19,7 +20,20 @@ import { duplicateFields, duplicateMatches, matchesPhone, matchesPhoneHash } fro
 import { phoneHash } from '../src/qr/scan-service.js';
 import { config } from '../src/config.js';
 import { randomUUID } from 'node:crypto';
+import { unlink } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { uploadDirectory } from '../src/storage.js';
 
+test('maintenance documents are supported without invalidating legacy document types',()=>{
+  for (const type of ['Maintenance schedule', 'Pre-installation checklist', 'Packing list', 'Product diagram']) {
+    const parsed = productResourceFields.documents.parse([{ type, name:'Example.pdf', file:randomUUID()+'.pdf' }]);
+    assert.equal(parsed[0].type, type);
+    assert.ok(documentPermission(type));
+  }
+  const file = randomUUID() + '.pdf';
+  assert.equal(productResourceFields.documents.parse([{ type:'Maintenance schedule', name:'Schedule.pdf', file, validUntil:'2027-12-31' }])[0].validUntil, '2027-12-31');
+  assert.throws(() => productResourceFields.documents.parse([{ type:'Maintenance schedule', name:'Schedule.pdf', file, validUntil:'2027-02-30' }]));
+});
 test('duplicate rules ignore blank values, normalize names, and count phones as one field',()=>{
   assert.deepEqual(duplicateFields({},{}),[]);
   assert.equal(duplicateMatches({name:'Same',mobile:'9000000001'},[{name:'Same',mobile:'9000000001'}]).length,1);
@@ -56,8 +70,15 @@ test('shared QR, multi-contact access, removal revocation, duplicate review, mac
     customer.contacts=[];await customer.save();assert.equal((await call(operator,'/company/account')).status,403);assert.equal((await call(operator,'/tickets/products')).status,403);
     const product=await Product.create({name:'Hydraulic lift',model:'L2',itemCode:'LIFT2',price:100,stock:5,tax:18});
     product.packingList = ['Spare cable'];
-    product.documents = [{ type: 'User manual', name: 'Manual.pdf', file: randomUUID() + '.pdf' }, { type: 'Service/repair manual', name: 'Repair.pdf', file: randomUUID() + '.pdf' }];
+    product.documents = [{ type: 'User manual', name: 'Manual.pdf', file: randomUUID() + '.pdf' }, { type: 'Service/repair manual', name: 'Repair.pdf', file: randomUUID() + '.pdf' }, { type:'Maintenance schedule', name:'Schedule.pdf', file:randomUUID()+'.pdf', validUntil:'2027-12-31' }];
+    const uploadForm = new FormData();
+    uploadForm.append('file', new Blob(['%PDF-test'], { type: 'application/pdf' }), 'manual.pdf');
+    const uploadResponse = await fetch(`http://127.0.0.1:${server.address().port}/product-resources/upload`, { method:'POST', headers:{ Authorization:'Bearer ' + token(admin) }, body:uploadForm });
+    assert.equal(uploadResponse.status, 201);
+    const uploaded = await uploadResponse.json();
+    product.documents[0] = { ...uploaded, type:'User manual' };
     await product.save();
+    assert.equal((await Product.findById(product.id)).documents[2].validUntil, '2027-12-31');
     installed.product = product._id; await installed.save();
     const freshOperator = await call(null, '/company/access', 'POST', { mobile: '9000000001' });
     const customerResources = await call(freshOperator.data.token, '/product-resources/' + installed.id);
@@ -71,7 +92,23 @@ test('shared QR, multi-contact access, removal revocation, duplicate review, mac
     assert.equal((await call(token(admin), policyPath, 'PUT', { feature: 'product.packingList', mode: 'hidden' })).status, 422);
     assert.equal((await call(token(admin), policyPath, 'PUT', { feature: 'attendance.punch', mode: 'view' })).status, 200);
     assert.equal((await call(token(admin), policyPath)).data.permissions['attendance.punch'], 'view');
-    assert.equal(Object.hasOwn((await call(token(sales), '/sales/products')).data.items.find(item => item._id === product.id), 'packingList'), true);
+    assert.equal(Object.hasOwn((await call(token(sales), '/sales/products')).data.items.find(item => item._id === product.id), 'packingList'), false);
+    const staffDocs = await call(token(sales), '/product-resources/' + product.id);
+    assert.ok(staffDocs.data.documents[0].documentId);
+    const inline = await fetch(`http://127.0.0.1:${server.address().port}/product-resources/${product.id}/view/${staffDocs.data.documents[0].documentId}`, { headers:{ Authorization:'Bearer ' + token(sales) } });
+    assert.equal(inline.status, 200);
+    assert.match(inline.headers.get('content-disposition'), /^inline/);
+    assert.match(inline.headers.get('cache-control'), /no-store/);
+    assert.equal(await inline.text(), '%PDF-test');
+    await unlink(resolve(uploadDirectory, '.private-resources', uploaded.file));
+    assert.equal(Object.hasOwn(staffDocs.data.documents[0], 'file'), false);
+    assert.equal((await call(token(sales), '/product-resources/' + product.id + '/files/' + product.documents[0].file)).status, 403);
+    assert.equal((await call(token(admin), policyPath, 'PUT', { feature: 'documents.service', mode: 'hidden' })).status, 200);
+    const restricted = await call(token(sales), '/product-resources/' + product.id);
+    assert.deepEqual(restricted.data.documents.map(document => document.type), ['User manual', 'Maintenance schedule']);
+    assert.equal(restricted.data.documents[1].validUntil, '2027-12-31');
+    assert.equal((await call(token(sales), '/product-resources/' + product.id + '/view/' + staffDocs.data.documents[1].documentId)).status, 404);
+    assert.equal((await call(token(sales), '/product-resources/catalogue?search=lift2')).data.items[0]._id, product.id);
     const merged = await call(token(admin), '/sales/audit?includePermissions=true');
     assert.equal(merged.status, 200, merged.data.message);
     assert.ok(merged.data.items.some(item => item.change?.feature === 'attendance.punch'));

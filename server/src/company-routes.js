@@ -23,7 +23,7 @@ export async function companySession(user, preferredMachine) {
   const identities = await companyIdentities(user.phoneHash);
   if (!identities.length) throw Object.assign(new Error('This contact is no longer linked to an active customer.'), { status: 403 });
   const ids = identities.map(item => item.record._id);
-  const candidates = await Machine.find({ status: { $in: ['installed', 'registered'] }, $or: [{ salesCustomer: { $in: ids } }, { registeredCustomer: { $in: ids } }, { _id: { $in: identities.map(item => item.record.machine).filter(Boolean) } }] }).select('productType serialNumber model modelNumber purchaseDate manufacturingDate installationDate invoiceNumber invoiceDate coverageStatus status salesCustomer registeredCustomer').sort({ createdAt: 1 }).lean();
+  const candidates = await Machine.find({ status: { $in: ['installed', 'registered'] }, $or: [{ salesCustomer: { $in: ids } }, { registeredCustomer: { $in: ids } }, { _id: { $in: identities.map(item => item.record.machine).filter(Boolean) } }] }).select('productType serialNumber model modelNumber purchaseDate manufacturingDate installationDate invoiceNumber invoiceDate coverageStatus extendedWarranty status salesCustomer registeredCustomer').sort({ createdAt: 1 }).lean();
   const installations = await Installation.find({ machine: { $in: candidates.filter(item => !item.installationDate).map(item => item._id) } }).select('machine installationDate').lean();
   for (const machine of candidates) {
     machine.installationDate ||= installations.find(item => String(item.machine) === String(machine._id))?.installationDate;

@@ -13,7 +13,7 @@ export async function signInForInstallation(call, credentials, machineCode) {
     const lookup = await call('/machines/lookup/' + encodeURIComponent(machineCode), { headers: { Authorization: 'Bearer ' + session.token } });
     return { session, lookup };
   } catch (error) {
-    if (error.status === 404) return { session, lookup: null };
+    if (error.status === 404 || error.code === 'INSTALLATION_ASSIGNED_ELSEWHERE') return { session, lookup: null, ...(error.code ? { reason: error.code } : {}) };
     throw error;
   }
 }

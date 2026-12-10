@@ -1,3 +1,4 @@
+import ReportEvidence from './ReportEvidence.jsx';
 import BrandLogo from './BrandLogo.jsx';
 import { InstallationRequestsAdmin } from './InstallationRequests.jsx';
 import ProductInvoiceDetails from './customer/ProductWarranty.jsx';
@@ -67,11 +68,14 @@ export default function App() {
     <Route path="/start" element={<CompanyEntry />} />
     <Route path="/app" element={<CustomerAppHome />} />
     <Route path="/login" element={<Login />} />
+    <Route path="/report-evidence/:type/:id/:kind" element={<ReportEvidence />} />
     <Route path="/q/:code" element={<QRScanPage />} />
     <Route path="/sales/login" element={<SalesLogin />} />
     <Route path="/sales" element={<FieldPortal />} />
     <Route path="/sales/quotations/*" element={<FieldPortal quotations />} />
     <Route path="/sales/payments" element={<FieldPortal payments />} />
+    <Route path="/sales/documents" element={<FieldPortal documents />} />
+    <Route path="/engineer/documents" element={<FieldPortal engineer documents />} />
     <Route path="/sales/nearby" element={<FieldPortal nearby />} />
     <Route path="/engineer/nearby" element={<Navigate to="/engineer" replace />} />
     <Route path="/sales/expenses" element={<FieldPortal expenses />} />
@@ -312,6 +316,7 @@ function PublicShell({ children, label = 'MACHINE SUPPORT', machineView = false 
 
 function MachinePage({ engineerPortal = false, customerPortal = false }) {
   const { machineCode } = useParams();
+  const navigate = useNavigate();
   const [machine, setMachine] = useState(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -325,8 +330,12 @@ function MachinePage({ engineerPortal = false, customerPortal = false }) {
     const c = new AbortController(); setLoading(true);
     request(`/machines/lookup/${encodeURIComponent(machineCode)}`, { headers: { Authorization: `Bearer ${authToken}` }, signal: c.signal }).then(setMachine).catch(e => {
       if (c.signal.aborted) return;
+      if (staff?.role === 'engineer' && e.code === 'INSTALLATION_ASSIGNED_ELSEWHERE') {
+        navigate('/engineer/assignments', { replace: true, state: { notice: 'That installation is assigned to another engineer. Your own workspace is open.' } });
+        return;
+      }
       if (e.status === 401 || e.status === 403) {
-        if (staff) localStorage.removeItem(staff.prefix + '-token');
+        if (staff && e.status === 401) localStorage.removeItem(staff.prefix + '-token');
         localStorage.removeItem(`machine:${machineCode}`); setOwnToken('');
       }
       setError(e.message);
@@ -433,8 +442,8 @@ function EngineerFlow({ machine }) {
       if (exception.status === 401) {
         localStorage.removeItem('engineer-token'); localStorage.removeItem('engineer-user');
         setStage('verify'); setError('Your session has expired. Please sign in again.');
-      } else if (exception.status === 404) {
-        navigate('/engineer/assignments', { replace: true });
+      } else if (exception.status === 404 || exception.code === 'INSTALLATION_ASSIGNED_ELSEWHERE') {
+        navigate('/engineer/assignments', { replace: true, state: exception.code ? { notice: 'That installation is assigned to another engineer. Your own workspace is open.' } : undefined });
       } else {
         setStage('blocked'); setError(exception.message);
       }
@@ -444,29 +453,29 @@ function EngineerFlow({ machine }) {
   async function verify(values) {
     setBusy(true); setError('');
     try {
-      const { session: data, lookup } = await signInForInstallation(request, { mobile: values.mobile, password: values.password }, machine.machineCode);
+      const { session: data, lookup, reason } = await signInForInstallation(request, { mobile: values.mobile, password: values.password }, machine.machineCode);
+      localStorage.setItem('vr1-active-role', 'engineer');
+      localStorage.setItem('engineer-token', data.token);
+      localStorage.setItem('engineer-user', JSON.stringify(data.user));
       if (!lookup) {
-        localStorage.setItem('vr1-active-role', 'engineer');
-        localStorage.setItem('engineer-token', data.token);
-        localStorage.setItem('engineer-user', JSON.stringify(data.user));
-        navigate('/engineer/assignments', { replace: true });
+        navigate('/engineer/assignments', { replace: true, state: reason ? { notice: 'That installation is assigned to another engineer. Your own workspace is open.' } : undefined });
         return;
       }
       if (lookup.machine.status !== 'generated') throw new Error('Installation is already recorded for this machine.');
       await request('/engineer/installation/start', { method: 'POST', headers: { Authorization: 'Bearer ' + data.token }, body: JSON.stringify({ machineCode: machine.machineCode }) });
       showInstallation(lookup, data.token); localStorage.setItem('vr1-active-role', 'engineer'); localStorage.setItem('engineer-token', data.token); localStorage.setItem('engineer-user', JSON.stringify(data.user));
     }
-    catch (exception) { setError(exception.message); } finally { setBusy(false); }
+    catch (exception) { if (exception.code === 'INSTALLATION_ASSIGNED_ELSEWHERE') navigate('/engineer/assignments', { replace: true, state: { notice: 'That installation is assigned to another engineer. Your own workspace is open.' } }); else setError(exception.message); } finally { setBusy(false); }
   }
   async function install(values) {
     if (!installationPhoto) { setError('Add the required installation photo before completing the installation.'); return; }
-    if (extendedWarranty === 'yes' && !proofFile) { setError('Upload a photo as extended warranty proof.'); return; }
+    if (typeof installationMachine.extendedWarranty !== 'boolean' && extendedWarranty === 'yes' && !proofFile) { setError('Upload a photo as extended warranty proof.'); return; }
     setBusy(true); setError('');
     try {
       const [uploadedInstallationPhoto, invoiceCopy, warrantyProof, hardcopy] = await Promise.all([
         uploadImage(installationPhoto, token),
         invoiceFile ? uploadInvoice(invoiceFile, token) : Promise.resolve(null),
-        extendedWarranty === 'yes' ? uploadResource(proofFile, '/uploads/warranty-proof', token) : null,
+        typeof installationMachine.extendedWarranty !== 'boolean' && extendedWarranty === 'yes' ? uploadResource(proofFile, '/uploads/warranty-proof', token) : null,
         certificateScan ? uploadResource(certificateScan, '/uploads/warranty-proof', token) : null
       ]);
       const payload = {
@@ -476,7 +485,7 @@ function EngineerFlow({ machine }) {
         machineCode: machine.machineCode,
         location: { latitude: Number(values.latitude), longitude: Number(values.longitude) },
         installationPhoto: uploadedInstallationPhoto,
-        extendedWarranty: extendedWarranty === 'yes',
+        extendedWarranty: typeof installationMachine.extendedWarranty === 'boolean' ? installationMachine.extendedWarranty : extendedWarranty === 'yes',
         extendedWarrantyProof: warrantyProof?.file,
         invoiceCopy: invoiceCopy || undefined,
         photos: [uploadedInstallationPhoto],
@@ -515,7 +524,7 @@ function EngineerFlow({ machine }) {
     const key = `install:${machine.machineCode}`;
     const subscription = form.watch((values) => localStorage.setItem(key, JSON.stringify(values)));
     const saved = localStorage.getItem(key);
-    if (saved) { try { form.reset({ ...form.getValues(), ...JSON.parse(saved) }); } catch { localStorage.removeItem(key); } }
+    if (saved) { try { const draft = JSON.parse(saved); const defaults = form.getValues(); form.reset({ ...defaults, ...draft, certificate: { ...defaults.certificate, ...draft.certificate, commissioningTime: draft.certificate?.commissioningTime || defaults.certificate.commissioningTime } }); } catch { localStorage.removeItem(key); } }
     return () => subscription.unsubscribe();
   }, [machine.machineCode, form]);
   if (stage === 'resuming') return <div role="status"><PageLoader /><p className="muted">Opening your installation...</p></div>;
@@ -523,7 +532,7 @@ function EngineerFlow({ machine }) {
   if (stage !== 'verify' && installationMachine.canSubmitInstallation === false) return <div className="flow-wrap"><p className="info-note">Installation submission is disabled for this account.</p><Link to="/engineer/assignments">Back to assigned installations</Link></div>;
   if (done) return <><div className="installation-menu-bar"><EngineerMenu /></div><Success title="Installation complete" text="The machine is installed and ready for customer registration. You can now open other sections from the menu." reference={done} /></>;
   return <div className="flow-wrap">{token && stage !== 'verify' && <p className="info-note" role="status">Complete and submit this installation to unlock Attendance, Expense claims and My jobs.</p>}<div className="flow-heading"><span className="step-counter">STEP {stage === 'verify' ? '01' : '02'} OF 02</span><strong>{stage === 'verify' ? 'Engineer verification' : 'Installation details'}</strong></div><div className="progress-track"><i style={{ width: `${progress}%` }} /></div>
-    {stage !== 'verify' && linkedCustomer && <section className="installation-customer-summary"><span className="eyebrow">CUSTOMER LINKED TO THIS ORDER</span><h3>{linkedCustomer.name}</h3><p>{linkedCustomer.mobile}</p><p>{linkedCustomer.address}</p></section>}{stage === 'verify' ? <form className="form-stack compact" onSubmit={form.handleSubmit(verify)}>
+    {stage === 'details' && typeof installationMachine.extendedWarranty === 'boolean' && <p className="info-note" role="status">{installationMachine.extendedWarranty ? 'Extended warranty applies, as recorded by sales. Check the agreed coverage terms.' : 'Extended warranty does not apply, as recorded by sales.'}</p>}{stage !== 'verify' && linkedCustomer && <section className="installation-customer-summary"><span className="eyebrow">CUSTOMER LINKED TO THIS ORDER</span><h3>{linkedCustomer.name}</h3><p>{linkedCustomer.mobile}</p><p>{linkedCustomer.address}</p></section>}{stage === 'verify' ? <form className="form-stack compact" onSubmit={form.handleSubmit(verify)}>
       <p className="muted">Sign in with the mobile number and password provided by your administrator.</p>
       <label className="field-label">Engineer mobile<input {...form.register('mobile', { required: 'Enter your mobile number.' })} inputMode="tel" autoComplete="tel" placeholder="+91 98765 43210" /></label>
       <label className="field-label">Password<input {...form.register('password', { required: 'Enter your password.' })} type="password" autoComplete="current-password" /></label>
@@ -536,6 +545,7 @@ function EngineerFlow({ machine }) {
         <div className="installation-list-content"><InstallationLists resources={installationMachine} /></div>
       </details>}
       {Object.hasOwn(installationMachine, 'pendingBalance') && <p><b>Customer pending balance</b> {installationMachine.pendingBalance == null ? 'No payment records' : (installationMachine.pendingBalance / 100).toLocaleString('en-IN', { style: 'currency', currency: 'INR' })}</p>}
+      {typeof installationMachine.extendedWarranty !== 'boolean' && <>
       <label className="field-label">Extended warranty?<select required value={extendedWarranty} onChange={event => { setExtendedWarranty(event.target.value); setProofFile(null); }}><option value="">Select Yes or No</option><option value="yes">Yes</option><option value="no">No</option></select></label>
       {extendedWarranty !== 'no' && <small className="muted">Select Yes to upload proof of extended warranty.</small>}
       {extendedWarranty === 'yes' && <label className="field-label upload-label">
@@ -543,6 +553,7 @@ function EngineerFlow({ machine }) {
         <input required type="file" accept="image/jpeg,image/png,image/webp" onChange={event => setProofFile(event.target.files?.[0] || null)} />
         <small>JPEG, PNG or WebP. Maximum 10 MB.</small>
       </label>}
+      </>}
       <label className="field-label">Commissioning notes <span className="optional">OPTIONAL</span><textarea {...form.register('commissioningNotes')} rows="2" placeholder="Anything the support team should know?" /></label>
       <label className="field-label">Customer remarks<textarea rows={3} maxLength={2000} {...form.register('customerRemark')} /></label>
       {installationMachine.certificateRequired ? <details ref={certificateSection} className="commissioning-disclosure" onInvalidCapture={event => { event.currentTarget.open = true; }}>
@@ -838,7 +849,7 @@ function InstallationModule({ user }) {
 
 function Overview({ user }) { return <ServiceDashboard user={user}/>; }
 
-function ExportButton({ type, search = '', status = '', compact = false, installationId }) {
+function ExportButton({ type, search = '', status = '', compact = false, installationId, filters = {}, selectedIds = null }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   async function exportData() {
@@ -847,14 +858,16 @@ function ExportButton({ type, search = '', status = '', compact = false, install
     if (search) params.set('search', search);
     if (status) params.set('status', status);
     if (installationId) params.set('installationId', installationId);
+    for (const [key, value] of Object.entries(filters)) if (value) params.set(key, value);
+    if (selectedIds?.length) params.set('ids', selectedIds.join(','));
     const query = params.size ? `?${params}` : '';
-    try { await downloadFile(`/export/${type}${query}`, `${type}.xlsx`); }
+    try { await downloadFile(`/export/${type}${query}`, `${type}.xlsx`, { timeoutMs: 300000 }); }
     catch (exception) { setError(exception.message); }
     finally { setBusy(false); }
   }
   return <span className={compact ? 'export-control compact' : 'export-control'}>
-    <button type="button" className="button button-outline" onClick={exportData} disabled={busy}>
-      <Download size={16} /> {busy ? 'Preparing…' : 'Export to Excel'}
+    <button type="button" className="button button-outline" onClick={exportData} disabled={busy || Boolean(selectedIds && !selectedIds.length)}>
+      <Download size={16} /> {busy ? 'Preparing…' : installationId ? 'Download report' : selectedIds ? `Export selected (${selectedIds.length})` : type === 'installations' ? 'Export All to Excel' : 'Export to Excel'}
     </button>
     {error && <small className="field-error">{error}</small>}
   </span>;
@@ -876,6 +889,8 @@ function DataPage({ type, title, description, canDelete = false, canDownloadComm
   const [selected, setSelected] = useState(null);
   const [ticketDetail, setTicketDetail] = useState(null);
   const [installationReport, setInstallationReport] = useState(null);
+  const [reportFilters, setReportFilters] = useState({from:'',to:'',customer:'',engineer:'',product:'',status:''});
+  const [selectedReports, setSelectedReports] = useState([]);
   const [ticketBusy, setTicketBusy] = useState(false);
   const [ticketError, setTicketError] = useState('');
   const [assignmentOptions, setAssignmentOptions] = useState({ serviceUsers: [], engineers: [] });
@@ -887,8 +902,9 @@ function DataPage({ type, title, description, canDelete = false, canDownloadComm
     const params = new URLSearchParams({ page, limit: 10 });
     if (search) params.set('search', search);
     if (status) params.set('status', status);
+    if (type === 'installations') for (const [key,value] of Object.entries(reportFilters)) if (value) params.set(key,value);
     request(`/${type}?${params}`).then(setData).catch((exception) => setError(exception.message)).finally(() => setBusy(false));
-  }, [type, page, search, status]);
+  }, [type, page, search, status, reportFilters]);
   useEffect(() => { const timer = setTimeout(load, 250); return () => clearTimeout(timer); }, [load]);
   useEffect(() => {
     if (type === 'tickets') request('/assignment-options').then(setAssignmentOptions).catch((exception) => setError(exception.message));
@@ -964,13 +980,14 @@ function DataPage({ type, title, description, canDelete = false, canDownloadComm
   }
   const statuses = type === 'tickets' ? ['', 'Open', 'Assigned', 'In Progress', 'Resolved', 'Closed'] : type === 'machines' ? ['', 'generated', 'installed', 'registered'] : [];
   const hasDeleteActions = canDelete && ['tickets', 'machines', 'customers'].includes(type);
-  return <div className="data-page"><div className="page-heading"><div><span className="eyebrow">OPERATIONS</span><h1>{title}</h1><p>{description}</p></div><ExportButton type={exportType} search={search} status={status} /></div>
-    <section className="panel data-panel"><div className="data-toolbar"><div className="search-box"><Search size={16} /><input value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} placeholder={`Search ${type}…`} /></div><div className="toolbar-actions">{statuses.length > 0 && <select value={status} onChange={(event) => { setStatus(event.target.value); setPage(1); }}><option value="">All statuses</option>{statuses.filter(Boolean).map((value) => <option key={value} value={value}>{value}</option>)}</select>}<span className="result-count">{data.total} records</span></div></div>
+  return <div className="data-page"><div className="page-heading"><div><span className="eyebrow">OPERATIONS</span><h1>{title}</h1><p>{description}</p></div><div className="sales-actions">{type === 'installations' && <ExportButton type={exportType} search={search} filters={reportFilters} selectedIds={selectedReports} />}<ExportButton type={exportType} search={search} status={status} filters={type === 'installations' ? reportFilters : {}} /></div></div>
+    <section className="panel data-panel"><div className="data-toolbar"><div className="search-box"><Search size={16} /><input value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); setSelectedReports([]); }} placeholder={`Search ${type}…`} /></div><div className="toolbar-actions">{statuses.length > 0 && <select value={status} onChange={(event) => { setStatus(event.target.value); setPage(1); }}><option value="">All statuses</option>{statuses.filter(Boolean).map((value) => <option key={value} value={value}>{value}</option>)}</select>}<span className="result-count">{data.total} records</span></div></div>
+      {type === 'installations' && <div className="sales-actions" style={{margin:'12px 0',flexWrap:'wrap'}}>{[['from','From','date'],['to','To','date'],['customer','Customer','text'],['engineer','Engineer','text'],['product','Product','text']].map(([key,label,inputType])=><label className="field-label" key={key}>{label}<input type={inputType} value={reportFilters[key]} onChange={event=>{setPage(1);setSelectedReports([]);setReportFilters(current=>({...current,[key]:event.target.value}));}} /></label>)}<label className="field-label">Status<select value={reportFilters.status} onChange={event=>{setPage(1);setSelectedReports([]);setReportFilters(current=>({...current,status:event.target.value}));}}><option value="">All statuses</option><option value="installed">Installed</option><option value="registered">Registered</option></select></label></div>}
       {error && <div className="alert-error table-alert">{error}</div>}
-      <div className="table-scroll"><table><thead><tr>{columns.map((column) => <th key={column}>{column}</th>)}{type === 'tickets' && <th />}{hasDeleteActions && <th>ACTIONS</th>}</tr></thead><tbody>{busy ? Array.from({ length: 5 }, (_, i) => <tr key={i}><td colSpan={columns.length + Number(type === 'tickets') + Number(hasDeleteActions)}><span className="skeleton skeleton-row" /></td></tr>) : data.items.length ? data.items.map((row) => <tr key={row._id} className={type === 'tickets' ? 'clickable-row' : ''} onClick={() => type === 'tickets' && openTicket(row)}>{rowCells(row).map((cell, i) => <td key={i}>{cell}</td>)}{type === 'tickets' && <td><ArrowUpRight size={15} className="table-action-icon" /></td>}{hasDeleteActions && <td><button type="button" className="button button-sm button-danger" disabled={Boolean(deletingId)} onClick={(event) => { event.stopPropagation(); deleteRecord(row); }} aria-label={`Delete ${type === 'tickets' ? row.ticketNumber : type === 'machines' ? row.machineCode : row.name}`}><Trash2 size={14} /> {deletingId === row._id ? 'Deleting…' : 'Delete'}</button></td>}</tr>) : <tr><td colSpan={columns.length + Number(type === 'tickets') + Number(hasDeleteActions)}><div className="empty-state table-empty"><ClipboardList size={23} /><b>Nothing to show just yet</b><span>Try adjusting your filters or search.</span></div></td></tr>}</tbody></table></div>
+      <div className="table-scroll"><table><thead><tr>{type === 'installations' && <th><input type="checkbox" aria-label="Select all installations on this page" checked={data.items.length > 0 && data.items.every(row=>selectedReports.includes(row._id))} onChange={event=>setSelectedReports(current=>event.target.checked?[...new Set([...current,...data.items.map(row=>row._id)])]:current.filter(id=>!data.items.some(row=>row._id===id)))}/></th>}{columns.map((column) => <th key={column}>{column}</th>)}{type === 'tickets' && <th />}{hasDeleteActions && <th>ACTIONS</th>}</tr></thead><tbody>{busy ? Array.from({ length: 5 }, (_, i) => <tr key={i}><td colSpan={columns.length + Number(type === 'tickets') + Number(hasDeleteActions)}><span className="skeleton skeleton-row" /></td></tr>) : data.items.length ? data.items.map((row) => <tr key={row._id} className={type === 'tickets' ? 'clickable-row' : ''} onClick={() => type === 'tickets' && openTicket(row)}>{type === 'installations' && <td><input type="checkbox" aria-label={'Select installation for '+row.customerName} checked={selectedReports.includes(row._id)} onChange={event=>setSelectedReports(current=>event.target.checked?[...current,row._id]:current.filter(id=>id!==row._id))}/></td>}{rowCells(row).map((cell, i) => <td key={i}>{cell}</td>)}{type === 'tickets' && <td><ArrowUpRight size={15} className="table-action-icon" /></td>}{hasDeleteActions && <td><button type="button" className="button button-sm button-danger" disabled={Boolean(deletingId)} onClick={(event) => { event.stopPropagation(); deleteRecord(row); }} aria-label={`Delete ${type === 'tickets' ? row.ticketNumber : type === 'machines' ? row.machineCode : row.name}`}><Trash2 size={14} /> {deletingId === row._id ? 'Deleting…' : 'Delete'}</button></td>}</tr>) : <tr><td colSpan={columns.length + Number(type === 'tickets') + Number(hasDeleteActions)}><div className="empty-state table-empty"><ClipboardList size={23} /><b>Nothing to show just yet</b><span>Try adjusting your filters or search.</span></div></td></tr>}</tbody></table></div>
       <div className="pagination"><span>Showing {data.total ? (page - 1) * 10 + 1 : 0}–{Math.min(page * 10, data.total)} of {data.total}</span><div><button className="button button-outline button-sm" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</button><span className="page-number">{page}</span><button className="button button-outline button-sm" disabled={page * 10 >= data.total} onClick={() => setPage(page + 1)}>Next</button></div></div>
     </section>{toast && <div className="toast"><Check size={16} /><span>{toast}</span>{whatsappNotification && <a className="toast-action" href={whatsappNotification.url} target="_blank" rel="noreferrer">Send to {whatsappNotification.engineerName} on WhatsApp</a>}</div>}
-    <Dialog open={!!installationReport} onClose={()=>setInstallationReport(null)} fullWidth maxWidth="sm"><DialogTitle>Installation report</DialogTitle><DialogContent><b>{installationReport?.customerName}</b><p>{installationReport?.engineerName} | {installationReport?.serialNumber}</p><ServiceReportDetails report={installationReport?.serviceReport}/>{canDownloadCommissioning && installationReport?.hasCommissioningCertificate && <ExportButton type="installations" installationId={installationReport._id} compact />}{installationReport?.hasCommissioningCertificate && <SavedCommissioningCertificate key={installationReport._id} installationId={installationReport._id} />}{installationReport?.extendedWarranty && localStorage.getItem('nexus-token') && <button className="button button-outline button-sm" type="button" onClick={() => downloadFile('/product-resources/installation-proof/' + installationReport._id, 'extended-warranty-proof').catch(error => setError(error.message))}>Download warranty proof</button>}</DialogContent><DialogActions><MuiButton onClick={()=>setInstallationReport(null)}>Close</MuiButton></DialogActions></Dialog>
+    <Dialog open={!!installationReport} onClose={()=>setInstallationReport(null)} fullWidth maxWidth="sm"><DialogTitle>Installation report</DialogTitle><DialogContent><b>{installationReport?.customerName}</b><p>{installationReport?.engineerName} | {installationReport?.serialNumber}</p><ServiceReportDetails report={installationReport?.serviceReport}/>{canDownloadCommissioning && installationReport && <ExportButton type="installations" installationId={installationReport._id} compact />}{installationReport?.hasCommissioningCertificate && <SavedCommissioningCertificate key={installationReport._id} installationId={installationReport._id} />}{installationReport?.extendedWarranty && installationReport?.extendedWarrantySource !== 'sales' && localStorage.getItem('nexus-token') && <button className="button button-outline button-sm" type="button" onClick={() => downloadFile('/product-resources/installation-proof/' + installationReport._id, 'extended-warranty-proof').catch(error => setError(error.message))}>Download warranty proof</button>}</DialogContent><DialogActions><MuiButton onClick={()=>setInstallationReport(null)}>Close</MuiButton></DialogActions></Dialog>
     {selected && <div className="ticket-detail" onClick={() => { setSelected(null); setTicketDetail(null); }}><section className="ticket-detail-card" onClick={(event) => event.stopPropagation()}><div className="ticket-detail-head"><div><span className="eyebrow">TICKET DETAILS</span><h2>{selected.ticketNumber}</h2></div><button className="icon-button" onClick={() => { setSelected(null); setTicketDetail(null); }} aria-label="Close"><X size={19} /></button></div>
       {ticketError && <div className="alert-error">{ticketError}</div>}
       {ticketBusy && <PageLoader />}

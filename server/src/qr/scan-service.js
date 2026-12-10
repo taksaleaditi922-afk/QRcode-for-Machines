@@ -29,7 +29,7 @@ export async function verifiedMachineSession(payload, enrollment = false) {
 export async function customerDetails(type, id, staff = true, showRevenue = staff) {
   const customer = await (type === 'crm' ? SalesCustomer : Customer).findOne({ _id: id, deletedAt: null });
   if (!customer) throw scanError('Customer not found.', 404);
-  const machines = await Machine.find(type === 'crm' ? { salesCustomer: customer._id } : { $or: [{ _id: customer.machine }, { registeredCustomer: customer._id }] }).select('machineCode productType model serialNumber status createdAt invoiceNumber invoiceDate installationDate coverageStatus').lean();
+  const machines = await Machine.find(type === 'crm' ? { salesCustomer: customer._id } : { $or: [{ _id: customer.machine }, { registeredCustomer: customer._id }] }).select('machineCode productType model serialNumber status createdAt invoiceNumber invoiceDate installationDate coverageStatus extendedWarranty').lean();
   const machineIds = machines.map(m => m._id);
   const [installations, history, orders, ledgers] = await Promise.all([
     Installation.find({ machine: { $in: machineIds } }).select('machine installationDate siteAddress serialNumber model productType engineerName serviceReport.engineerRemark').sort({ installationDate: -1 }).lean(),

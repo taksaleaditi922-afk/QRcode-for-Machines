@@ -1,3 +1,7 @@
+import { createHmac } from 'node:crypto';
+import { config } from './config.js';
+import { accessFor } from './access-control.js';
+import { documentPermission } from './document-permissions.js';
 import { Router } from 'express';
 import { access, mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -10,7 +14,7 @@ import { authenticate, allowRoles, asyncHandler } from './middleware.js';
 import { serviceTicketSession } from './ticket-products.js';
 import { uploadDirectory } from './storage.js';
 
-export const documentTypes = ['Periodic maintenance tips', 'Preventive maintenance guidelines', 'Service/repair manual', 'Spare parts manual', 'User manual'];
+export const documentTypes = ['Pre-installation checklist', 'Packing list', 'Product diagram', 'Maintenance schedule', 'Periodic maintenance tips', 'Preventive maintenance guidelines', 'Service/repair manual', 'Spare parts manual', 'User manual'];
 const idPattern = /^[a-f0-9-]{36}\.(pdf|jpg|png|webp|mp4|webm)$/;
 const asset = z.object({ file: z.string().regex(idPattern), name: z.string().min(1).max(200) });
 const fileType = extensions => asset.extend({ file: z.string().regex(idPattern).refine(file => extensions.includes(file.split('.').at(-1)), 'Invalid file type for this resource.') });
@@ -22,9 +26,10 @@ export const productResourceFields = {
   diagram: fileType(['jpg', 'png', 'webp']).nullable().optional(),
   video: fileType(['mp4', 'webm']).nullable().optional(),
   videoUrl: z.string().url().regex(/^https?:\/\//i).max(2000).nullable().optional(),
-  documents: z.array(fileType(['pdf']).extend({ type: z.enum(documentTypes) })).max(40).optional()
+  documents: z.array(fileType(['pdf', 'jpg', 'png', 'webp']).extend({ type: z.enum(documentTypes), validUntil: z.string().date().nullable().optional() })).max(40).optional()
 };
 const fields = Object.keys(productResourceFields).join(' ');
+const opaqueId = file => createHmac('sha256', config.jwtSecret).update(file).digest('hex');
 const privateDirectory = resolve(uploadDirectory, '.private-resources');
 const fail = (message, status = 422) => Object.assign(new Error(message), { status });
 const extensions = { 'application/pdf': 'pdf', 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'video/mp4': 'mp4', 'video/webm': 'webm' };
@@ -121,18 +126,41 @@ async function resourceContext(req) {
 resourceRouter.get('/catalogue', authenticate, allowRoles('admin', 'engineer', 'sales'), asyncHandler(async (req, res) => {
   const query = String(req.query.search || '').trim().slice(0, 100);
   const filter = { active: true, itemType: { $ne: 'service' } };
-  if (query) filter.$text = { $search: query };
-  const items = await Product.find(filter).select('name model').sort({ name: 1 }).limit(50).lean();
+  if (query) { const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); filter.$or = ['name', 'model', 'itemCode'].map(field => ({ [field]: { $regex: escaped, $options: 'i' } })); }
+  const items = await Product.find(filter).select('name model itemCode').sort({ name: 1 }).lean();
   res.set('Cache-Control', 'private, no-store').json({ items });
 }));
+async function resourcesFor(req, product, customer) {
+ const resources = visibleResources(product, customer);
+ if (customer || req.user.role === 'admin') return resources;
+ const access = await accessFor(req.user);
+ for (const [field, label] of [['preInstallationChecklist','Pre-installation checklist'],['packingList','Packing list'],['diagram','Product diagram']]) if (access[documentPermission(label)] === 'hidden') delete resources[field];
+ resources.documents = (resources.documents || []).filter(doc => documentPermission(doc.type) && access[documentPermission(doc.type)] !== 'hidden');
+ return resources;
+}
 resourceRouter.get('/:id', authenticate, asyncHandler(async (req, res) => {
-  const { product, customer } = await resourceContext(req);
-  res.set('Cache-Control', 'private, no-store').json(visibleResources(product, customer));
+ const { product, customer } = await resourceContext(req);
+ if (!product) throw fail('Product not found.', 404);
+ const resources = await resourcesFor(req,product,customer);
+ if (!customer && req.user.role !== 'admin') {
+   resources.documents = (resources.documents || []).map(({file,name,type,validUntil})=>({name,type,validUntil,documentId: opaqueId(file)}));
+   if (resources.diagram) resources.diagram = {name:resources.diagram.name,documentId:opaqueId(resources.diagram.file)};
+ }
+ res.set('Cache-Control', 'private, no-store').json(resources);
+}));
+resourceRouter.get('/:id/view/:documentId', authenticate, allowRoles('admin','engineer','sales'), asyncHandler(async(req,res,next)=>{
+ const { product } = await resourceContext(req); if (!product) throw fail('Product not found.',404);
+ const resources=await resourcesFor(req,product,false);
+ const file=[resources.diagram,...(resources.documents||[])].find(entry=>entry?.file && opaqueId(entry.file)===req.params.documentId);
+ if (!file || !idPattern.test(file.file) || !['pdf','jpg','png','webp'].includes(file.file.split('.').at(-1))) throw fail('File not found.',404);
+ const name=file.file;
+ res.set({'Cache-Control':'private, no-store','Content-Disposition':'inline','X-Content-Type-Options':'nosniff'}).type(name.split('.').at(-1)).sendFile(resolve(privateDirectory,name),error=>{if(error)next(error);});
 }));
 resourceRouter.get('/:id/files/:file', authenticate, asyncHandler(async (req, res, next) => {
-  const { product, customer } = await resourceContext(req);
-  const resources = visibleResources(product, customer);
-  const file = [resources.diagram, resources.video, ...(resources.documents || [])].find(asset => asset?.file === req.params.file);
-  if (!file || !idPattern.test(file.file)) throw fail('File not found.', 404);
-  res.set('Cache-Control', 'private, no-store').attachment(file.name).sendFile(resolve(privateDirectory, file.file), { headers: { 'Content-Type': Object.keys(extensions).find(type => extensions[type] === file.file.split('.').at(-1)) } }, error => { if (error) next(error); });
+ const { product, customer } = await resourceContext(req);
+ const resources = await resourcesFor(req,product,customer);
+ const file = [resources.diagram, resources.video, ...(resources.documents || [])].find(asset => asset?.file === req.params.file);
+ if (!file || !idPattern.test(file.file)) throw fail('File not found.', 404);
+ if (!customer && req.user.role !== 'admin' && file !== resources.video) throw fail('Open this document in the Documents viewer.',403);
+ res.set('Cache-Control', 'private, no-store').attachment(file.name).sendFile(resolve(privateDirectory, file.file), { headers: { 'Content-Type': Object.keys(extensions).find(type => extensions[type] === file.file.split('.').at(-1)) } }, error => { if (error) next(error); });
 }));

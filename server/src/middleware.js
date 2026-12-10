@@ -24,9 +24,9 @@ export async function authenticate(req, res, next) {
       req.user.name = engineer.name;
       if (engineer.pendingInstallation) {
         const code = engineer.pendingInstallation;
-        const machine = await Machine.findOne({ machineCode: code }).select('_id status');
+        const machine = await Machine.findOne({ machineCode: code }).select('_id status assignedEngineer');
         const completed = machine && machine.status !== 'generated' && await Installation.exists({ machine: machine._id });
-        if (!machine || completed) await Engineer.updateOne({ _id: engineer._id, pendingInstallation: code }, { $unset: { pendingInstallation: 1 } });
+        if (!machine || completed || (machine.assignedEngineer && String(machine.assignedEngineer) !== String(engineer._id))) await Engineer.updateOne({ _id: engineer._id, pendingInstallation: code }, { $unset: { pendingInstallation: 1 } });
         else {
           const path = req.originalUrl.split('?')[0].replace(/^\/api/, '');
           const allowed = (req.method === 'GET' && (path.toLowerCase() === '/machines/lookup/' + code.toLowerCase() || path === '/field/location/reverse')) || (req.method === 'POST' && ['/installations', '/uploads', '/uploads/invoice', '/uploads/warranty-proof', '/engineer/installation/start', '/engineer/attendance/punch-out'].includes(path));

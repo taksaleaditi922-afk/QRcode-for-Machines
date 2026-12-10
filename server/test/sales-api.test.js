@@ -59,9 +59,10 @@ test('separate sales login, shared directory, audited edits, read-only quotation
     assert.equal((await call(admin, `/field/customers/registered/${registered.id}/history`)).data.items[0].actorName, other.name);
     assert.equal((await call(engineer, '/field/customers')).data.items.find(i => i._id === registered.id).name, 'Updated registered');
     const product = await Product.create({ name: 'Lift', make: 'VR1', model: 'L4', price: 100, stock: 2, tax: 18 });
-    const payload = { clientId: 'ba48b9b2-913d-4c8b-8341-576422ba48e5', customer: c.data._id, items: [{ product: product.id, quantity: 2, discount: 0, unitPrice: 1 }], validUntil: new Date(Date.now() + 86400000).toISOString(), terms: 'Test terms' };
+    const payload = { clientId: 'ba48b9b2-913d-4c8b-8341-576422ba48e5', customer: c.data._id, items: [{ product: product.id, quantity: 2, discount: 0, unitPrice: 1 }], validUntil: new Date(Date.now() + 86400000).toISOString(), terms: 'Test terms', extendedWarranty: true };
     assert.equal((await call(engineer, '/sales/quotations', 'POST', payload)).status, 403);
-    let q = await call(admin, '/sales/quotations', 'POST', payload); assert.equal(q.status, 201); assert.equal(q.data.totals.total, 23600); assert.equal(q.data.customerSnapshot.name, 'Updated workshop');
+    assert.equal((await call(admin, '/sales/quotations', 'POST', { ...payload, extendedWarranty: 'yes' })).status, 422);
+    let q = await call(admin, '/sales/quotations', 'POST', payload); assert.equal(q.status, 201); assert.equal(q.data.extendedWarranty, true); assert.equal(q.data.totals.total, 23600); assert.equal(q.data.customerSnapshot.name, 'Updated workshop');
     assert.equal((await call(admin, '/sales/quotations', 'POST', payload)).data._id, q.data._id);
     for (const person of [sales, other]) {
       const quotes = await call(person, '/field/quotations'); assert.equal(quotes.status, 200); assert.equal(quotes.data.items[0]._id, q.data._id);
@@ -79,7 +80,7 @@ test('separate sales login, shared directory, audited edits, read-only quotation
     assert.equal((await call(admin, `/sales/quotations/${q.data._id}/order`, 'POST')).status, 201);
     assert.equal((await Product.findById(product.id)).stock, 0);
     assert.equal((await call(admin, `/sales/quotations/${q.data._id}/approve`, 'POST')).status, 200);
-    const order = await call(admin, `/sales/quotations/${q.data._id}/order`, 'POST'); assert.equal(order.status, 201); assert.equal(order.data.machines.length, 2);
+    const order = await call(admin, `/sales/quotations/${q.data._id}/order`, 'POST'); assert.equal(order.status, 201); assert.equal(order.data.machines.length, 2); assert.equal(order.data.extendedWarranty, true);
     assert.equal((await call(admin, `/sales/quotations/${q.data._id}/order`, 'POST')).data._id, order.data._id);
     assert.equal((await Product.findById(product.id)).stock, 0); assert.equal(await Machine.countDocuments(), 3);
     const machine = await Machine.findById(order.data.machines[0]); assert.equal(String(machine.salesperson), admin.id); assert.equal(String(machine.salesCustomer), c.data._id);
@@ -89,7 +90,7 @@ test('separate sales login, shared directory, audited edits, read-only quotation
     assert.equal((await call(admin, '/machines/' + machine.id, 'DELETE')).status, 409);
     assert.ok(await Machine.exists({ _id: machine.id }));
     const handoff = (await call(admin, '/sales/orders')).data.items.find(item => item._id === order.data._id);
-    assert.equal(handoff.missingMachineCount, 0); assert.equal(handoff.machines.length, 2);
+    assert.equal(handoff.missingMachineCount, 0); assert.equal(handoff.machines.length, 2); assert.ok(handoff.machines.every(item => item.extendedWarranty === true));
     const quoteWithCodes = (await call(admin, '/sales/quotations')).data.items.find(item => item._id === q.data._id);
     assert.equal(quoteWithCodes.qrCodes.length, 2);
     const archive = await call(admin, `/sales/qr-archive?search=${encodeURIComponent('Updated workshop')}`);
@@ -99,6 +100,8 @@ test('separate sales login, shared directory, audited edits, read-only quotation
     assert.equal((await call(sales, `/sales/qr-archive/${machine.id}/assign`, 'POST', { engineer: engineerDoc.id })).status, 403);
     const assigned = await call(admin, `/sales/qr-archive/${machine.id}/assign`, 'POST', { engineer: engineerDoc.id });
     assert.equal(assigned.status, 200);
+    const assignedInstallations = await call(engineer, '/engineer/assigned-installations'); assert.ok(assignedInstallations.data.items.some(item => item._id === machine.id && item.extendedWarranty === true));
+    assert.equal((await call(engineer, '/machines/lookup/' + machine.machineCode)).data.machine.extendedWarranty, true);
     const assignedArchive = await call(admin, `/sales/qr-archive?search=${encodeURIComponent('Updated workshop')}`);
     assert.ok(assignedArchive.data.items.every(item => item.assignment.engineer?._id === engineerDoc.id || !item.assignment.engineer));
     assert.equal((await call(admin, '/sales/orders')).data.items.some(item => item._id === order.data._id), true);

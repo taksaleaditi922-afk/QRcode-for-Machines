@@ -1,7 +1,7 @@
 export function customerEditPayload(customer, role) {
   if (customer.managerSameAsOwner) customer = updateCustomerContact(customer, 'managerSameAsOwner', true);
-  const fields = ['contacts', 'contactPerson', 'userName', 'userMobile', ...(role === 'admin' ? ['openingBalance', 'openingBalanceDate', 'grade'] : []), 'category', 'subCategory', 'gstin', 'shippingAddress', 'email', 'name', 'mobile', 'address', 'city', 'state', 'district', 'pinCode', 'ownerName', 'ownerMobile', 'managerSameAsOwner', 'managerName', 'managerMobile', ...(customer.recordType === 'registered' ? ['email'] : ['source', 'competitorBrands', ...(role === 'admin' ? ['grade', 'creditDays', 'creditLimit'] : [])])];
-  const payload = Object.fromEntries(fields.filter(k => customer[k] !== undefined && customer[k] !== null).map(k => [k, typeof customer[k] === 'string' ? customer[k].trim() : customer[k]]));
+  const fields = ['machinePhoto', 'competitorBrands', 'contacts', 'contactPerson', 'userName', 'userMobile', ...(role === 'admin' ? ['openingBalance', 'openingBalanceDate', 'grade'] : []), 'category', 'subCategory', 'gstin', 'shippingAddress', 'email', 'name', 'mobile', 'address', 'city', 'state', 'district', 'pinCode', 'ownerName', 'ownerMobile', 'managerSameAsOwner', 'managerName', 'managerMobile', ...(customer.recordType === 'registered' ? ['email'] : ['source', ...(role === 'admin' ? ['grade', 'creditDays', 'creditLimit'] : [])])];
+  const payload = Object.fromEntries(fields.filter(k => customer[k] !== undefined && (customer[k] !== null || k === 'machinePhoto')).map(k => [k, typeof customer[k] === 'string' ? customer[k].trim() : customer[k]]));
   if (customer._id) payload.version = customer.version ?? customer.__v;
   const lat = customer.location?.latitude; const lng = customer.location?.longitude;
   const present = v => v !== undefined && v !== null && v !== '';

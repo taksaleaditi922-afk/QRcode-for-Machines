@@ -1,3 +1,4 @@
+import { installationFilter, selectedFilter, exportReportWorkbook } from './report-exports.js';
 import { outcomeForCall, serviceReportTemplate } from './service-report-template.js';
 import { InstallationRequest } from './installation-requests.js';
 import { Product } from './sales-models.js';
@@ -182,7 +183,7 @@ router.post('/auth/customer/verify', [body('mobile').matches(/^\+?[0-9\s-]{10,16
 router.post('/auth/customer/access/otp', (_req, res) => res.status(410).json({ message: 'Use /api/scan/otp with the QR or machine code.' }));
 router.post('/auth/customer/access/verify', (_req, res) => res.status(410).json({ message: 'Use /api/scan/verify to verify the QR owner.' }));
 router.get('/machines/lookup/:machineCode', authenticate, [param('machineCode').isAlphanumeric(), validate], asyncHandler(async (req, res) => {
-  const machine = await Machine.findOne({ machineCode: req.params.machineCode.toUpperCase() }).select('machineCode status productType model serialNumber salesCustomer registeredCustomer invoiceNumber invoiceDate installationDate coverageStatus product purchaseDate').lean();
+  const machine = await Machine.findOne({ machineCode: req.params.machineCode.toUpperCase() }).select('machineCode status productType model serialNumber salesCustomer registeredCustomer invoiceNumber invoiceDate installationDate coverageStatus product purchaseDate extendedWarranty').lean();
   if (!machine) return res.status(404).json({ message: 'Machine not found.' });
   if (['machine-customer', 'machine-enrollment'].includes(req.user.role)) {
     const verified = await verifiedMachineSession(req.user, req.user.role === 'machine-enrollment');
@@ -201,7 +202,7 @@ router.get('/machines/lookup/:machineCode', authenticate, [param('machineCode').
     const assignment = await Machine.findById(machine._id).select('assignedEngineer installationRequest').lean();
     const order = assignment?.assignedEngineer ? null : await SalesOrder.findOne({ machines: machine._id }).select('engineer').lean();
     const assignee = assignment?.assignedEngineer || order?.engineer;
-    if (assignee && String(assignee) !== String(req.user.id)) return res.status(403).json({ message: 'This installation is assigned to another engineer.' });
+    if (assignee && String(assignee) !== String(req.user.id)) return res.status(403).json({ code: 'INSTALLATION_ASSIGNED_ELSEWHERE', message: 'This installation is assigned to another engineer.' });
     if (!linkedCustomer && assignment?.installationRequest) {
       const record = await InstallationRequest.findById(assignment.installationRequest).select('customerName mobile address location').lean();
       if (record) linkedCustomer = { name: record.customerName, mobile: record.mobile, address: record.address, location: record.location };
@@ -211,7 +212,7 @@ router.get('/machines/lookup/:machineCode', authenticate, [param('machineCode').
     machine.certificateRequired = Boolean(assignee);
     machine.installingEngineerName = req.user.name;
     const resources = visibleResources(machine.product && await Product.findById(machine.product).lean());
-    for (const key of ['preInstallationChecklist', 'packingList']) if (resources[key] !== undefined) machine[key] = resources[key];
+    for (const [key, permission] of [['preInstallationChecklist','documents.preinstallation'], ['packingList','documents.packing']]) if (access[permission] !== 'hidden' && resources[key] !== undefined) machine[key] = resources[key];
     if (access['installation.balance'] !== 'hidden') machine.pendingBalance = await installationBalance(machine, customer);
   }
   delete machine.product;
@@ -226,7 +227,7 @@ router.post('/engineer/installation/start', authenticate, allowRoles('engineer')
   if (machine.status !== 'generated') return res.status(409).json({ message: 'Installation is already completed.' });
   const order = await SalesOrder.findOne({ machines: machine._id }).select('engineer');
   const assignedEngineer = machine.assignedEngineer || order?.engineer;
-  if (assignedEngineer && String(assignedEngineer) !== String(req.user.id)) return res.status(403).json({ message: 'This installation is assigned to another engineer.' });
+  if (assignedEngineer && String(assignedEngineer) !== String(req.user.id)) return res.status(403).json({ code: 'INSTALLATION_ASSIGNED_ELSEWHERE', message: 'This installation is assigned to another engineer.' });
   if (assignedEngineer && String(assignedEngineer) === String(req.user.id)) {
     machine.assignedEngineer = req.user.id;
     machine.installationStatus = 'In progress';
@@ -309,13 +310,16 @@ router.post('/installations', authenticate, allowRoles('admin', 'service', 'engi
   body('invoiceCopy.url').optional().isString().matches(/^\/uploads\/[a-f0-9]{32}\.pdf$/),
   body('engineerRemark').if((_value, { req }) => req.user.role === 'engineer' || Boolean(req.body.engineerRemark)).isString().withMessage('Enter installation remarks.').bail().trim().notEmpty().withMessage('Enter installation remarks.').isLength({ max: 2000 }),
   body('installationDate').optional().isISO8601({ strict: true }),
-  body('extendedWarranty').if((_value, { req }) => req.user.role === 'engineer' || req.body.extendedWarranty !== undefined).custom(value => typeof value === 'boolean').withMessage('Choose Yes or No for extended warranty.'),
+  body('extendedWarranty').optional().custom(value => typeof value === 'boolean').withMessage('Choose Yes or No for extended warranty.'),
   body('customerRemark').optional().isString().trim().isLength({ max: 2000 }),
   body('reportText').optional({ values: 'falsy' }).isString().trim().isLength({ max: 5000 }),
   validate
 ], asyncHandler(async (req, res) => {
   const machine = await Machine.findOne({ machineCode: req.body.machineCode.toUpperCase() });
   if (!machine) return res.status(404).json({ message: 'Machine not found.' });
+  if (typeof machine.extendedWarranty !== 'boolean' && req.user.role === 'engineer' && typeof req.body.extendedWarranty !== 'boolean') return res.status(422).json({ message: 'Choose Yes or No for extended warranty.' });
+  const warrantyFromSales = typeof machine.extendedWarranty === 'boolean';
+  const hasExtendedWarranty = warrantyFromSales ? machine.extendedWarranty : req.body.extendedWarranty === true;
   if (machine.status !== 'generated') return res.status(409).json({ message: 'Installation has already been recorded for this machine.' });
   const order = await SalesOrder.findOne({ machines: machine._id }).select('engineer machines installationStatus');
   const assignedEngineer = machine.assignedEngineer || order?.engineer;
@@ -337,8 +341,9 @@ router.post('/installations', authenticate, allowRoles('admin', 'service', 'engi
       invoiceNumber: (engineerSubmission && machine.invoiceNumber) || req.body.invoiceNumber || '',
       invoiceDate: ((engineerSubmission && machine.invoiceDate) || req.body.invoiceDate) ? new Date((engineerSubmission && machine.invoiceDate) || req.body.invoiceDate).toISOString().slice(0, 10) : ''
     } } : {}),
-    extendedWarranty: req.body.extendedWarranty === true,
-    extendedWarrantyProof: req.body.extendedWarranty === true ? await installationProof(req.user, req.body.extendedWarrantyProof) : undefined,
+    extendedWarranty: hasExtendedWarranty,
+    extendedWarrantySource: warrantyFromSales ? 'sales' : 'installation',
+    extendedWarrantyProof: hasExtendedWarranty && (!warrantyFromSales || req.body.extendedWarrantyProof) ? await installationProof(req.user, req.body.extendedWarrantyProof) : undefined,
     commissioningNotes: req.body.commissioningNotes, checklist: req.body.checklist || checklistDefaults.map((label) => ({ label, complete: true })),
     photos: req.body.photos || [],
     serviceReport: {
@@ -411,12 +416,7 @@ router.get('/installations/:id/certificate', authenticate, allowRoles('admin', '
 
 router.get('/installations', authenticate, allowRoles('admin', 'service'), asyncHandler(async (req, res) => {
   const { page, limit, skip } = pageQuery(req);
-  const filter = {};
-  if (req.query.search) {
-    const expression = searchRegex(req.query.search);
-    const matchingMachines = await Machine.distinct('_id', { machineCode: expression });
-    filter.$or = [{ customerName: expression }, { serialNumber: expression }, { engineerName: expression }, { machine: { $in: matchingMachines } }];
-  }
+  const filter = await installationFilter(req.query);
   const [items, total] = await Promise.all([
     Installation.find(filter).populate('machine', 'machineCode').sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
     Installation.countDocuments(filter)
@@ -1080,6 +1080,13 @@ router.get('/dashboard', authenticate, allowRoles('admin', 'service'), asyncHand
   }));
   await Promise.all([attachTicketCustomers(recentTickets),attachTicketCustomers(activeTickets)]);
   res.json({ stats: { machines, installed, registered, openTickets, resolvedThisMonth, unassignedTickets }, recentTickets, activeTickets, ticketActivity: weeklyActivity, issueCategories, installationsByMonth });
+}));
+
+router.get('/export/installations', authenticate, allowRoles('admin', 'service'), asyncHandler(async (req, res) => {
+  if (req.query.installationId && req.user.role !== 'admin') return res.status(403).json({ message: 'Only admins can download an individual installation report.' });
+  const filter = selectedFilter(await installationFilter(req.query), req.query);
+  if (req.query.installationId && !await Installation.exists(filter)) return res.status(404).json({ message: 'Installation not found.' });
+  await exportReportWorkbook(req, res, 'installations', filter);
 }));
 
 router.get('/export/:type', authenticate, allowRoles('admin', 'service'), asyncHandler(async (req, res) => {

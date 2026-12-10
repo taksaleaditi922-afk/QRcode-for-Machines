@@ -1,12 +1,13 @@
 const API = import.meta.env.VITE_API_URL || '';
 export async function request(path, options = {}) {
+  const { timeoutMs = 15000, ...fetchOptions } = options;
   const headers = { ...(options.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }), ...options.headers };
   const token = localStorage.getItem('nexus-token');
   const usesStaffSession = Boolean(token && !options.headers?.Authorization);
   if (usesStaffSession) headers.Authorization = `Bearer ${token}`;
   let response;
   try {
-    response = await fetch(`${API}/api${path}`, { ...options, headers, signal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000) });
+    response = await fetch(`${API}/api${path}`, { ...fetchOptions, headers, signal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs) });
   } catch (error) {
     if (options.signal?.aborted) throw error;
     if (!navigator.onLine) throw new Error('You appear to be offline. Reconnect and try again.');

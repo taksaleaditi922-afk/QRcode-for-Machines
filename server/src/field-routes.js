@@ -1,3 +1,4 @@
+import { registerCustomerBrands } from './competitor-brands.js';
 import { requireDuplicateReview } from './customer-duplicates.js';
 import categoryRouter, { CustomerCategory, resolveClassification, classificationFields } from './customer-categories.js';
 import { point } from './customer-location.js';
@@ -172,16 +173,17 @@ router.get('/field/customers/export.xlsx', asyncHandler(async (_req, res) => {
 }));
 router.post('/field/customers', [...customerValidators(), validate], asyncHandler(async (req, res) => {
   if (!['admin', 'sales', 'engineer'].includes(req.fieldUser.role)) throw fail('Customer creation is not permitted for this role.', 403);
-  const fields = [...classificationFields, 'contacts', 'name', 'mobile', 'address', 'city', 'state', 'district', 'pinCode', 'ownerName', 'ownerMobile', 'managerSameAsOwner', 'managerName', 'managerMobile', 'source', 'competitorBrands', 'location', ...(req.fieldUser.role === 'admin' ? ['grade', 'creditDays', 'creditLimit', 'openingBalance', 'openingBalanceDate'] : [])];
+  const fields = [...classificationFields, 'machinePhoto', 'competitorBrands', 'contacts', 'name', 'mobile', 'address', 'city', 'state', 'district', 'pinCode', 'ownerName', 'ownerMobile', 'managerSameAsOwner', 'managerName', 'managerMobile', 'source', 'location', ...(req.fieldUser.role === 'admin' ? ['grade', 'creditDays', 'creditLimit', 'openingBalance', 'openingBalanceDate'] : [])];
   const data = { ...Object.fromEntries(fields.filter(k => req.body[k] !== undefined).map(k => [k, req.body[k]])), ...await resolveClassification(req.body) };
   if ((req.fieldUser.role !== 'admin' || data.location) && !point(data.location)) throw fail('Capture GPS or enter both coordinates before adding the customer.', 422);
   if (!await requireDuplicateReview(req, res, data)) return;
+  if (data.competitorBrands) await registerCustomerBrands(data.competitorBrands, req.user.id);
   const history = customerChange({}, data, req.fieldUser);
   const record = await SalesCustomer.create({ ...data, createdBy: req.fieldUser._id, createdByName: req.fieldUser.name, lastEditedBy: req.fieldUser.name, lastEditedAt: history.at, changeHistory: [history] });
   res.status(201).json({ ...record.toJSON(), recordType: 'crm' });
 }));
 router.get('/field/customers', asyncHandler(async (_req, res) => {
-  const [crm, registered] = await Promise.all([SalesCustomer.find({ deletedAt: null }).select('-changeHistory').sort({ createdAt: -1 }), Customer.find({ deletedAt: null }).select('contacts category subCategory gstin shippingAddress contactPerson userName userMobile openingBalance openingBalanceDate grade name mobile email address city state district pinCode ownerName ownerMobile managerSameAsOwner managerName managerMobile location geoLocation locationSource geocodingStatus machine serialNumber model productType __v lastEditedBy lastEditedAt').sort({ createdAt: -1 })]);
+  const [crm, registered] = await Promise.all([SalesCustomer.find({ deletedAt: null }).select('-changeHistory').sort({ createdAt: -1 }), Customer.find({ deletedAt: null }).select('machinePhoto competitorBrands contacts category subCategory gstin shippingAddress contactPerson userName userMobile openingBalance openingBalanceDate grade name mobile email address city state district pinCode ownerName ownerMobile managerSameAsOwner managerName managerMobile location geoLocation locationSource geocodingStatus machine serialNumber model productType __v lastEditedBy lastEditedAt').sort({ createdAt: -1 })]);
   const crmMobiles = new Set(crm.map(customer => phoneKey(customer.mobile)));
   res.json({ items: [...crm.map(c => ({ ...c.toJSON(), recordType: 'crm' })), ...registered.filter(customer => !crmMobiles.has(phoneKey(customer.mobile))).map(c => ({ ...c.toJSON(), version: c.__v || 0, recordType: 'registered' }))] });
 }));
@@ -197,7 +199,7 @@ router.patch('/field/customers/:type/:id', identity, [...customerValidators({ ed
   if ((await accessFor({ ...req.user, role: req.fieldUser.role }))['customer.edit'] !== 'edit') throw fail('You do not have permission to edit existing customers.', 403);
   const crm = req.params.type === 'crm'; const Model = crm ? SalesCustomer : Customer;
   const record = await Model.findOne({ _id: req.params.id, deletedAt: null }); if (!record) throw fail('Customer not found.', 404);
-  const values = Object.fromEntries([...classificationFields, 'contacts', 'name', 'mobile', 'address', 'city', 'state', 'district', 'pinCode', 'ownerName', 'ownerMobile', 'managerSameAsOwner', 'managerName', 'managerMobile', ...(req.fieldUser.role === 'admin' ? ['openingBalance', 'openingBalanceDate', 'grade'] : []), ...(crm ? ['competitorBrands', 'location', ...(req.fieldUser.role === 'admin' ? ['grade', 'creditDays', 'creditLimit', 'openingBalance', 'openingBalanceDate'] : [])] : ['email', 'location'])].filter(k => req.body[k] !== undefined).map(k => [k, req.body[k]]));
+  const values = Object.fromEntries([...classificationFields, 'machinePhoto', 'competitorBrands', 'contacts', 'name', 'mobile', 'address', 'city', 'state', 'district', 'pinCode', 'ownerName', 'ownerMobile', 'managerSameAsOwner', 'managerName', 'managerMobile', ...(req.fieldUser.role === 'admin' ? ['openingBalance', 'openingBalanceDate', 'grade'] : []), ...(crm ? ['location', ...(req.fieldUser.role === 'admin' ? ['grade', 'creditDays', 'creditLimit', 'openingBalance', 'openingBalanceDate'] : [])] : ['email', 'location'])].filter(k => req.body[k] !== undefined).map(k => [k, req.body[k]]));
   Object.assign(values, await resolveClassification(req.body, record));
   if (values.managerSameAsOwner ?? record.managerSameAsOwner) {
     values.managerName = values.ownerName ?? record.ownerName ?? '';
@@ -206,6 +208,7 @@ router.patch('/field/customers/:type/:id', identity, [...customerValidators({ ed
   values.mobile = values.mobile.replace(/\D/g, '');
   if (values.location) values.location = Object.fromEntries(['latitude', 'longitude'].filter(k => values.location[k] !== undefined).map(k => [k, Number(values.location[k])]));
   if (!await requireDuplicateReview(req, res, { ...record.toObject(), ...values }, record._id)) return;
+  if (values.competitorBrands) await registerCustomerBrands(values.competitorBrands, req.user.id);
   const history = customerChange(record.toObject(), values, req.fieldUser);
   const versionKey = crm ? 'version' : '__v';
   const result = await Model.findOneAndUpdate({ _id: record._id, deletedAt: null, [versionKey]: Number(req.body.version) }, { $set: { ...values, lastEditedBy: req.fieldUser.name, lastEditedAt: history.at }, $inc: { [versionKey]: 1 }, ...(Object.keys(history.changes).length ? { $push: { changeHistory: history } } : {}) }, { new: true, runValidators: true });

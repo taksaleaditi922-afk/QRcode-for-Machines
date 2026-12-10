@@ -48,7 +48,7 @@ const machineSchema = new Schema({
 }, { timestamps: true });
 machineSchema.add({ warrantyExpiryDate: { type: String, select: false } });
 machineSchema.pre('save', function () { this.warrantyExpiryDate = machineWarranty(this).warrantyExpiryDate; });
-machineSchema.add({ invoiceNumber: { type: String, maxlength: 100 }, invoiceDate: Date, product: { type: Schema.Types.ObjectId, ref: 'Product' }, purchaseDate: Date, modelNumber: String, manufacturingDate: Date, installationDate: Date, coverageStatus: { type: String, enum: ['Warranty', 'AMC', 'Out of Warranty'], default: 'Warranty' },
+machineSchema.add({ extendedWarranty: Boolean, invoiceNumber: { type: String, maxlength: 100 }, invoiceDate: Date, product: { type: Schema.Types.ObjectId, ref: 'Product' }, purchaseDate: Date, modelNumber: String, manufacturingDate: Date, installationDate: Date, coverageStatus: { type: String, enum: ['Warranty', 'AMC', 'Out of Warranty'], default: 'Warranty' },
   qrImage: { type: String, maxlength: 200000 },
   qrDeletedAt: { type: Date, default: null, index: true },
   assignedEngineer: { type: Schema.Types.ObjectId, ref: 'Engineer', index: true },
@@ -80,6 +80,7 @@ const installationSchema = new Schema({
   extendedWarranty: Boolean,
   commissioningCertificate: { type: Schema.Types.Mixed, select: false },
   hasCommissioningCertificate: Boolean,
+  extendedWarrantySource: { type: String, enum: ['sales', 'installation'] },
   extendedWarrantyProof: { type: String, select: false },
   checklist: [{ label: String, complete: Boolean }]
 }, { timestamps: true });
@@ -93,7 +94,7 @@ const customerSchema = new Schema({
 }, { timestamps: true });
 customerSchema.add({ contacts: [{ name: { type: String, maxlength: 150 }, role: { type: String, enum: ['owner', 'manager', 'operator', 'other'], default: 'operator' }, mobile: { type: String, required: true, match: /^\+?\d{10,15}$/ } }] });
 customerSchema.add(categorySchemaFields());
-customerSchema.add({ district: String, ownerMobile: String, managerSameAsOwner: { type: Boolean, default: false } });
+customerSchema.add({ competitorBrands: String, machinePhoto: photoSchema, district: String, ownerMobile: String, managerSameAsOwner: { type: Boolean, default: false } });
 customerSchema.plugin(customerLocation);
 const ticketReportSchema = serviceReportSchema.clone();
 for (const field of ['trainingRecipientName', 'trainingRecipientMobile', 'managerName', 'managerMobile', 'ownerName', 'ownerMobile', 'mechanicName', 'mechanicMobile', 'state', 'district', 'city', 'pinCode', 'location.latitude', 'location.longitude', 'attendancePhoto']) ticketReportSchema.path(field).required(false);

@@ -55,3 +55,9 @@
   .order-assignment-controls { grid-template-columns: minmax(0, 1fr); }
   .order-assignment-controls select { font-size: 16px; }
 }
+
+.sales-warranty-option { display:flex; align-items:flex-start; gap:10px; margin:16px 0; padding:12px; border:1px solid #dce9e1; border-radius:10px; background:#f7faf8; cursor:pointer; }
+.sales-warranty-option input { margin-top:3px; accent-color:#145c4a; }
+.sales-warranty-option span { display:grid; gap:4px; }
+.sales-warranty-option b { font-size:13px; }
+.sales-warranty-option small { color:#667f70; line-height:1.5; }

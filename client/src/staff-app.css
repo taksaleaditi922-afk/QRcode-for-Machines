@@ -71,6 +71,10 @@
   .staff-shell .staff-main { padding: 20px 14px 28px; }
   .staff-shell .staff-welcome h1 { font-size: 25px; }
 }
+.field-app.staff-shell.staff-shell-engineer { grid-template-rows:max-content minmax(0,1fr); }
+@media (min-width: 721px) {
+  .staff-shell.staff-shell-engineer:not(.staff-shell-login) .staff-main { grid-row:2; }
+}
 .staff-shell.staff-shell-login .staff-main{max-width:520px}
 /* Staff finance controls must remain visible on narrow phones. */
 .staff-shell .finance-tabs {
@@ -169,3 +173,28 @@ body.staff-app-active { min-width: 0; overflow: hidden; }
   .staff-shell .staff-main { padding-block: 12px 20px; }
 }
 .staff-shell .sales-cart-row input{font-size:16px;min-height:44px;max-width:100%}.staff-shell .sales-workspace{min-width:0}.staff-shell .sales-workspace .sales-compose{grid-template-columns:minmax(0,1fr)}.staff-shell .sales-workspace .sales-panel{padding:16px}.staff-shell .sales-workspace .sales-tabs{display:none}.staff-shell .sales-workspace .sales-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+
+/* Keep the drawer above every workspace surface, including the navigation. */
+.staff-shell .staff-header { z-index: 100; }
+.staff-profile { display:flex; align-items:center; gap:10px; padding:4px 8px; }
+.staff-profile-name { display:grid; gap:3px; min-width:0; }
+.staff-profile-name b { max-width:150px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#243849; font-size:12px; }
+.staff-profile-name small { color:#788795; font-size:11px; }
+.staff-shell .staff-signout:hover { background:#f2f6f9; color:#075ca6; }
+@media (min-width: 721px) {
+  .field-app.staff-shell:not(.staff-shell-login):not(.staff-shell-engineer) { grid-template-rows:max-content max-content minmax(0,1fr); }
+  .staff-shell:not(.staff-shell-login) .staff-header { grid-row:1; }
+  .staff-shell:not(.staff-shell-login) .staff-bottom-nav { grid-row:2; max-width:none; padding:0 max(24px, calc((100% - 1000px)/2)); border:0; border-bottom:1px solid #e2e9ee; border-radius:0; background:#fff; box-shadow:none; backdrop-filter:none; }
+  .staff-shell:not(.staff-shell-login):not(.staff-shell-engineer) .staff-main { grid-row:3; padding-top:32px; }
+  .staff-shell .staff-nav-item { display:flex; justify-content:center; align-items:center; gap:8px; min-height:54px; padding:0 10px; border-bottom:3px solid transparent; }
+  .staff-shell .staff-nav-item > span { width:auto; height:auto; background:none; }
+  .staff-shell .staff-nav-item.active { border-bottom-color:#075ca6; }
+  .staff-shell .staff-nav-item.active > span { background:none; }
+  .staff-shell .staff-nav-item b { font-size:12px; white-space:nowrap; }
+}
+@media (max-width: 720px) {
+  .staff-profile { display:none; }
+  .staff-shell .staff-bottom-nav { overflow-x:auto; overscroll-behavior-x:contain; grid-auto-flow:column; grid-auto-columns:minmax(76px,1fr); grid-template-columns:none!important; scrollbar-width:none; }
+  .staff-shell .staff-bottom-nav::-webkit-scrollbar { display:none; }
+  .staff-shell .staff-nav-item { min-width:76px; }
+}

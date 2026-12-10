@@ -155,7 +155,7 @@ router.patch('/customers/:id/purchases/:purchaseId', admin, id, [
 router.get('/products', permit('view'), asyncHandler(async (req, res) => {
   const filter = { active: true }; if (req.query.search) filter.$text = { $search: String(req.query.search).slice(0, 100) };
   const items = await Product.find(filter).limit(100).sort({ name: 1 }).lean();
-  res.json({ items });
+  res.json({ items: req.salesUser.role === 'admin' ? items : items.map(({ documents, diagram, preInstallationChecklist, packingList, ...item }) => item) });
 }));
 router.post('/products', admin, asyncHandler(async (req, res) => {
   const record = await Product.create({...productData(req.body),...await productClassification(req.body)});
@@ -320,7 +320,7 @@ router.delete('/qr-archive/:id', admin, id, asyncHandler(async (req, res) => {
   if (!machine) throw fail('QR code not found in the archive.', 404);
   res.json({ message: 'QR code removed from the archive.' });
 }));
-router.post('/quotations', requireAccess('sales.quotations', 'edit'), [body('clientId').isUUID(), body('customer').isMongoId(), body('customerType').optional().isIn(['crm', 'registered']), body('validUntil').isISO8601(), body('terms').isLength({ max: 4000 }), body('placeOfSupply').optional().isString().trim().isLength({max:120}), validate], asyncHandler(async (req, res) => {
+router.post('/quotations', requireAccess('sales.quotations', 'edit'), [body('clientId').isUUID(), body('customer').isMongoId(), body('customerType').optional().isIn(['crm', 'registered']), body('validUntil').isISO8601(), body('terms').isLength({ max: 4000 }), body('placeOfSupply').optional().isString().trim().isLength({max:120}), body('extendedWarranty').optional().custom(value => typeof value === 'boolean').withMessage('Extended warranty must be true or false.'), validate], asyncHandler(async (req, res) => {
   const existing = await Quotation.findOne({ salesperson: req.user.id, clientId: req.body.clientId }); if (existing) { if (existing.deletedAt) throw fail('This quotation was deleted. Start a new quotation.', 409); return res.json(existing); }
   const customerType = req.body.customerType || 'crm';
   const CustomerModel = customerType === 'registered' ? Customer : SalesCustomer;
@@ -336,7 +336,7 @@ router.post('/quotations', requireAccess('sales.quotations', 'edit'), [body('cli
     lines.push({ product: String(p._id), itemType: p.itemType || 'product', name: p.name, make: p.make, model: p.model, specifications: p.specifications, hsn:p.hsn, itemCode:p.itemCode, unit:p.unit, quantity: item.quantity, unitPrice: cataloguePrice(p, item.quantity), tax: p.tax, discount: item.discount, standardDiscount: p.standardDiscount ?? policy.standardDiscount, discountRuleUpdatedAt: p.updatedAt });
   }
   let totals; try { totals = calculate(lines); } catch (error) { throw fail(error.message); }
-  const record = await Quotation.create({ placeOfSupply:placeOfSupply(customer,req.body.placeOfSupply).label, approvalRequired: requiresDiscountApproval(lines, policy.standardDiscount), standardDiscount: policy.standardDiscount, discountPolicyVersion: policy.version, createdByRole: req.salesUser.role, number: `VR1-${randomUUID().slice(0, 8).toUpperCase()}`, clientId: req.body.clientId, salesperson: req.user.id, salespersonSnapshot: { name: req.salesUser.name, email: req.salesUser.email }, customer: customer._id, customerType, customerModel: CustomerModel.modelName, customerSnapshot: customer.toObject(), items: totals.items, totals: { ...totals, items: undefined }, validUntil: req.body.validUntil, terms: req.body.terms });
+  const record = await Quotation.create({ extendedWarranty: req.body.extendedWarranty === true, placeOfSupply:placeOfSupply(customer,req.body.placeOfSupply).label, approvalRequired: requiresDiscountApproval(lines, policy.standardDiscount), standardDiscount: policy.standardDiscount, discountPolicyVersion: policy.version, createdByRole: req.salesUser.role, number: `VR1-${randomUUID().slice(0, 8).toUpperCase()}`, clientId: req.body.clientId, salesperson: req.user.id, salespersonSnapshot: { name: req.salesUser.name, email: req.salesUser.email }, customer: customer._id, customerType, customerModel: CustomerModel.modelName, customerSnapshot: customer.toObject(), items: totals.items, totals: { ...totals, items: undefined }, validUntil: req.body.validUntil, terms: req.body.terms });
   await audit(req, 'quotation', record, 'create'); res.status(201).json(record);
 }));
 router.delete('/quotations/:id', admin, id, [body('version').isInt({ min: 1 }), validate], asyncHandler(async (req, res) => {
@@ -385,10 +385,10 @@ async function createQuotationOrder(req, approve = false) {
         const machineCode = randomUUID().replaceAll('-', '').toUpperCase();
           const qrUrl = companyQrUrl();
           const qrImage = await QRCode.toDataURL(qrUrl, { width: 512, margin: 2, errorCorrectionLevel: 'H' });
-          const [m] = await Machine.create([{ machineCode, qrUrl, qrImage, product: p._id, purchaseDate: new Date(), manufacturingDate: p.manufacturingDate, productType: item.name, model: item.model, ...(quote.customerType === 'registered' ? { registeredCustomer: quote.customer } : { salesCustomer: quote.customer }), salesperson: quote.salesperson, quotation: quote._id }], { session }); machines.push(m._id);
+          const [m] = await Machine.create([{ machineCode, qrUrl, qrImage, extendedWarranty: quote.extendedWarranty, product: p._id, purchaseDate: new Date(), manufacturingDate: p.manufacturingDate, productType: item.name, model: item.model, ...(quote.customerType === 'registered' ? { registeredCustomer: quote.customer } : { salesCustomer: quote.customer }), salesperson: quote.salesperson, quotation: quote._id }], { session }); machines.push(m._id);
       }
     }
-    [order] = await SalesOrder.create([{ number: `SO-${quote.number}`, quotation: quote._id, customer: quote.customer, customerType: quote.customerType || 'crm', customerModel: CustomerModel.modelName, salesperson: quote.salesperson, machines, status: machines.length ? 'Awaiting installation' : 'Service order created', total: quote.totals.total }], { session });
+    [order] = await SalesOrder.create([{ extendedWarranty: quote.extendedWarranty, number: `SO-${quote.number}`, quotation: quote._id, customer: quote.customer, customerType: quote.customerType || 'crm', customerModel: CustomerModel.modelName, salesperson: quote.salesperson, machines, status: machines.length ? 'Awaiting installation' : 'Service order created', total: quote.totals.total }], { session });
     quote.status = 'Converted to Order'; quote.version++; await quote.save({ session });
     if (newlyApproved) await audit(req, 'quotation', quote, 'approve', beforeApproval, session);
     await audit(req, 'order', order, 'create', null, session); await audit(req, 'quotation', quote, 'convert', null, session);
@@ -408,7 +408,7 @@ router.get('/orders', admin, asyncHandler(async (req, res) => {
     SalesOrder.find(orderScope).sort({ createdAt: -1 }).limit(200)
   ]);
   const expected = new Map(orders.map(order => [order.id, order.machines.length]));
-  await SalesOrder.populate(orders, [{ path: 'machines', select: 'machineCode productType model serialNumber status assignedEngineer installationStatus assignedAt', populate: { path: 'assignedEngineer', select: 'name mobile active' } }, { path: 'customer' }, { path: 'quotation', select: 'number' }, { path: 'engineer', select: 'name mobile active' }]);
+  await SalesOrder.populate(orders, [{ path: 'machines', select: 'machineCode productType model serialNumber status assignedEngineer installationStatus assignedAt extendedWarranty', populate: { path: 'assignedEngineer', select: 'name mobile active' } }, { path: 'customer' }, { path: 'quotation', select: 'number' }, { path: 'engineer', select: 'name mobile active' }]);
   const items = orders.map(order => ({ ...order.toJSON(), missingMachineCount: expected.get(order.id) - order.machines.length }));
   res.json({ items, total });
 }));

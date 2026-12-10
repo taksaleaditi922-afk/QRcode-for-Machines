@@ -1,3 +1,4 @@
+import { documentPermissions } from './document-permissions.js';
 import { Router } from 'express';
 import mongoose from 'mongoose';
 import { AttendanceProfile } from './attendance-models.js';
@@ -14,6 +15,7 @@ const schema = new mongoose.Schema({
 schema.index({ kind: 1, target: 1 }, { unique: true });
 export const AccessPolicy = mongoose.model('AccessPolicy', schema);
 const catalogue = [
+  ...documentPermissions.map(([label,key]) => ({ key, group: 'Product documents', label, roles: staff })),
   { key: 'attendance.page', group: 'Attendance', label: 'Attendance workspace and records', roles: staff },
   { key: 'attendance.punch', group: 'Attendance', label: 'Punch in, punch out and breaks', roles: staff, editable: staff },
   { key: 'attendance.requests', group: 'Attendance', label: 'Leave and attendance correction requests', roles: staff, editable: staff },

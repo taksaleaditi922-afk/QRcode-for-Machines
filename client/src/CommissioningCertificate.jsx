@@ -1,3 +1,4 @@
+import { currentIST } from './report-time.js';
 import { ReportFooter, ReportLetterhead, reportHotline } from './ReportBranding.jsx';
 import { useRef, useState } from 'react';
 import { downloadFile, request } from './api.js';
@@ -12,8 +13,9 @@ const fields = {
   engineerSignature: [], customerSignature: []
 };
 
-export function newCertificate() {
-  return { ...fields, certificateDate: today() };
+export function newCertificate(now = new Date()) {
+  const current = currentIST(now);
+  return { ...fields, certificateDate: current.date, commissioningTime: current.time };
 }
 
 export function Signature({ label, value = [], onChange }) {

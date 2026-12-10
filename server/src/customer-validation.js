@@ -2,6 +2,8 @@ import { body } from 'express-validator';
 const phone = value => typeof value === 'string' ? value.trim().replace(/[\s().-]/g, '') : value;
 export function customerValidators({ edit = false } = {}) {
   return [
+    body('machinePhoto').optional({ nullable: true }).custom(value => value && typeof value === 'object' && /^[a-f0-9]{32}\.(jpg|png|webp)$/.test(value.filename) && value.url === '/uploads/' + value.filename).withMessage('Choose a valid uploaded machine photo.'),
+    body('competitorBrands').optional().isString().trim().isLength({ max: 3000 }).withMessage('Competitor brands must be under 3000 characters.'),
     body('contacts').optional().isArray({ max: 30 }).withMessage('Add up to 30 additional contacts.'),
     body('contacts.*.name').optional().isString().trim().isLength({ max: 150 }),
     body('contacts.*.role').optional().isIn(['owner', 'manager', 'operator', 'other']),
