@@ -12,6 +12,7 @@ const fail = (message, status = 422) => { throw Object.assign(new Error(message)
 const id = value => { if (!mongoose.isValidObjectId(value)) fail('Invalid record ID.'); return value; };
 const day = value => { if (!validDate(value)) fail('Use a valid YYYY-MM-DD date.'); return value; };
 const reason = value => { if (typeof value !== 'string' || !value.trim() || value.length > 2000) fail('Provide remarks (up to 2000 characters).'); return value.trim(); };
+const optionalReason = value => value == null || value === '' || (typeof value === 'string' && !value.trim()) ? '' : reason(value);
 // Serialize mutations across API processes, including leave quota checks and decisions.
 // A renewable lease recovers after a process exits. Responses wait for lock release.
 const asyncHandler = fn => expressAsyncHandler(async (req, res) => {
@@ -199,7 +200,7 @@ async function correct(req, employeeId, role, key, changes, remarks, requestId) 
   return saveRow(row, req, before ? 'correction' : 'manual', before, remarks, requestId);
 }
 router.post('/manual', admin, asyncHandler(async (req, res) => {
-  const row = await correct(req, id(req.body.employee), req.body.role, day(req.body.dateKey), req.body.changes, reason(req.body.reason)); res.json({ item: row });
+  const row = await correct(req, id(req.body.employee), req.body.role, day(req.body.dateKey), req.body.changes, optionalReason(req.body.reason)); res.json({ item: row });
 }));
 router.post('/requests/:id/decision', admin, asyncHandler(async (req, res) => {
   if (!['approved', 'rejected'].includes(req.body.status)) fail('Choose approved or rejected.');

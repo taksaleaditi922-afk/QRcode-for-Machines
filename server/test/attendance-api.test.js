@@ -77,6 +77,10 @@ test('attendance integration: roles, punches, breaks, legacy media, corrections,
     assert.equal((await call(admin, '/admin/engineer-attendance')).body.items.length, 1);
     const old = (await call(engineer, '/attendance/records?from=' + dateKey() + '&to=' + dateKey())).body.items[0]; assert.equal(old.status, 'legacy'); assert.equal(old.punchOutPhoto.url, photo.url);
     const key = '2026-01-05';
+    const manualWithoutReason = await call(admin, '/attendance/manual', 'POST', { employee: engineer.id, role: 'engineer', dateKey: '2026-01-06', changes: { overrideStatus: 'present' }, reason: '' });
+    assert.equal(manualWithoutReason.status, 200);
+    assert.equal(manualWithoutReason.body.item.audit.at(-1).actor, admin.id);
+    assert.equal((await call(engineer, '/attendance/requests', 'POST', { kind: 'correction', from: key, reason: '', changes: { overrideStatus: 'present' } })).status, 422);
     const correction = await call(engineer, '/attendance/requests', 'POST', { kind: 'correction', from: key, reason: 'Missing punch', changes: { punchInAt: key + 'T09:30:00+05:30', punchOutAt: key + 'T18:30:00+05:30' } });
     assert.equal(correction.status, 201);
     assert.equal((await call(sales, '/attendance/requests/' + correction.body.item._id + '/decision', 'POST', { status: 'approved', remarks: 'Reviewed' })).status, 403);
